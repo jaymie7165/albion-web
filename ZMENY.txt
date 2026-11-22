@@ -13,3 +13,5 @@ Vedeni (Founder/Council) je bez priklidu NELEGAL, aby se nikdy nezamklo.
 -> stejna karta: "Verejne vozy" - zaskrtni, ktera auta uvidi i Legal.
 
 VOLITELNE: public/logo-obsidian.png = vlastni logo pro Obsidian (jinak se pouzije stavajici logo v sedem provedeni).
+
+DOPLNENO: v nabidce "Zobrazit jako" (vpravo nahore) je nove sekce "Prirazeni webu": Legal (Caledonia) / Nelegal (Obsidian).

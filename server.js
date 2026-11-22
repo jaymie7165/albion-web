@@ -214,11 +214,12 @@ function legalAllowed(req) {
   if (p === '/api/garage' || p === '/api/nemovitosti' || p === '/api/rodokmen') return m === 'GET';
   if (p.startsWith('/api/me/')) return p !== '/api/me/history' && p !== '/api/me/export';
   if (p === '/api/health') return true;
+  if (m === 'POST' && (p === '/api/view-as' || p === '/api/admin/view-as-scope')) return true;   // aby šel náhled Legál ukončit
   return false;
 }
 function scopeGate(req, res, next) {
   if (!req.session || !req.session.userId) return next();
-  if ((req.session.realAccessLevel ?? req.session.accessLevel ?? 3) === 1) return next();
+  if ((req.session.realAccessLevel ?? req.session.accessLevel ?? 3) === 1 && req.session.viewAsScope !== 'legal') return next();
   if (req.session.scope !== 'legal') return next();
   if (legalAllowed(req)) return next();
   if (req.path.startsWith('/api/')) return res.status(403).json({ ok: false, error: 'Tuto sekci nemáš k dispozici' });
@@ -2359,6 +2360,7 @@ app.post('/api/view-as', requireAuth, (req, res) => {
   if (level === null || level === undefined) {
     req.session.viewAsLevel = null;
     req.session.viewAsDepartment = null;
+    req.session.viewAsScope = null;
   } else {
     const lvl = parseInt(level);
     if (![1,2,3].includes(lvl)) return res.json({ ok: false, error: 'Neplatná úroveň' });

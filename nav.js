@@ -235,14 +235,17 @@ function renderNav(req, active) {
         </button>
         ${req.session.realAccessLevel === 1 ? `
         <div class="view-as-switcher" style="position:relative">
-          <button class="nav-shortcut-hint" id="viewAsBtn" style="cursor:pointer;${req.session.viewAsLevel ? 'border-color:var(--oxblood-bright);color:var(--oxblood-bright)' : ''}" title="Zobrazit jako">
-            ${req.session.viewAsLevel ? 'Náhled: ' + (req.session.viewAsLevel === 2 ? ('Senior Member' + (req.session.viewAsDepartment ? ' — ' + (departmentLabel(req.session.viewAsDepartment) || '') : '')) : ({ 1: 'Founder/Council', 3: 'Member' }[req.session.viewAsLevel])) : 'Zobrazit jako'}
+          <button class="nav-shortcut-hint" id="viewAsBtn" style="cursor:pointer;${(req.session.viewAsLevel || req.session.viewAsScope) ? 'border-color:var(--oxblood-bright);color:var(--oxblood-bright)' : ''}" title="Zobrazit jako">
+            ${(!req.session.viewAsLevel && req.session.viewAsScope) ? 'Náhled: ' + ({ legal: 'Legál', illegal: 'Nelegál' }[req.session.viewAsScope]) : req.session.viewAsLevel ? 'Náhled: ' + (req.session.viewAsLevel === 2 ? ('Senior Member' + (req.session.viewAsDepartment ? ' — ' + (departmentLabel(req.session.viewAsDepartment) || '') : '')) : ({ 1: 'Founder/Council', 3: 'Member' }[req.session.viewAsLevel])) : 'Zobrazit jako'}
           </button>
           <div id="viewAsMenu" class="app-sidebar" style="position:absolute;top:120%;right:0;left:auto;bottom:auto;width:220px;padding:0.5rem;opacity:0;pointer-events:none;transition:opacity .15s;box-shadow:var(--shadow);max-height:70vh;overflow-y:auto">
             <a href="#" class="sb-link" onclick="setViewAs(null);return false">Vlastní role</a>
             <div class="sb-eyebrow" style="margin-top:0.5rem">Senior Member</div>
             <a href="#" class="sb-link" onclick="setViewAs(2,null);return false">— bez oddělení —</a>
             ${Object.entries(DEPARTMENTS).map(([key, d]) => `<a href="#" class="sb-link" onclick="setViewAs(2,'${key}');return false">${d.label}</a>`).join('')}
+            <div class="sb-eyebrow" style="margin-top:0.5rem">Příděl webu</div>
+            <a href="#" class="sb-link" onclick="setViewAsScope('legal');return false">Legál (Caledonia)</a>
+            <a href="#" class="sb-link" onclick="setViewAsScope('illegal');return false">Nelegál (Obsidian)</a>
             <div class="sb-eyebrow" style="margin-top:0.5rem">Ostatní</div>
             <a href="#" class="sb-link" onclick="setViewAs(3,null);return false">Member/Associate</a>
           </div>
@@ -271,6 +274,10 @@ function renderNav(req, active) {
         <textarea id="dcPanelInput" rows="1" placeholder="Napiš zprávu…"></textarea>
         <button class="dc-panel-send-btn" id="dcPanelSend" title="Odeslat">➤</button>
       </div>
+    </div>` : ''}
+
+    ${req.session.viewAsScope ? `<div style="background:var(--oxblood-faint);border-bottom:1px solid var(--border-oxblood);padding:0.5rem 2rem;text-align:center;font-family:var(--font-mono);font-size:0.7rem;color:var(--oxblood-bright);margin-left:var(--sidebar-w)">
+      Náhled jako příděl: ${{ legal: 'Legál (Caledonia)', illegal: 'Nelegál (Obsidian)' }[req.session.viewAsScope]} — <a href="#" onclick="setViewAs(null);return false" style="color:var(--oxblood-bright)">ukončit náhled</a>
     </div>` : ''}
 
     ${req.session.viewAsLevel ? `<div style="background:var(--oxblood-faint);border-bottom:1px solid var(--border-oxblood);padding:0.5rem 2rem;text-align:center;font-family:var(--font-mono);font-size:0.7rem;color:var(--oxblood-bright);margin-left:var(--sidebar-w)">
@@ -594,6 +601,12 @@ function renderNav(req, active) {
             albionTone(392.00, now + 0.2, 0.26, 'triangle', 0.22);
           }catch(e){}
         },
+      };
+
+      window.setViewAsScope=async function(scope){
+        const res=await fetch('/api/admin/view-as-scope',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope})});
+        const d=await res.json();
+        if(d.ok)location.href='/home'; else if(window.showToast)showToast(d.error,true);
       };
 
       window.setViewAs=async function(level, department){
