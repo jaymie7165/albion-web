@@ -45,6 +45,7 @@ const { renderSpisy } = require('./views/spis');
 const { renderBazar } = require('./views/bazar');
 const { renderMentoring } = require('./views/mentoring');
 const { renderRodokmen } = require('./views/rodokmen');
+const { renderWhiteboard } = require('./views/whiteboard');
 
 const app  = express();
 const PORT = process.env.PORT || process.env.WEB_PORT || 3000;
@@ -103,6 +104,8 @@ app.use(session({
 
 app.use(requireDiscordMember);
 app.use(applyViewAs);
+app.use(applyScope);
+app.use(scopeGate);
 
 const kodexStore = makeStore(DATA_DIR, 'content-kodex.json', []);
 const loreStore  = makeStore(DATA_DIR, 'content-lore.json', []);
@@ -170,6 +173,138 @@ app.post('/api/admin/departments', requireAuth, requireFounderCouncil, (req, res
   if (department) map[String(userId)] = department; else delete map[String(userId)];
   saveDepartmentsMap(map);
   res.json({ ok: true });
+});
+
+// ══════════════════════════════════════════════════════════════════════
+// PŘÍDĚL „LEGÁL / NELEGÁL“ (ručně na webu, Founder/Council)
+// ══════════════════════════════════════════════════════════════════════
+// Legál vidí jen: Deník, VEŘEJNÉ nemovitosti, VEŘEJNÉ vozy, Rodokmen (+ svůj Profil) a web má olivový vzhled „Caledonia“.
+// Nelegál vidí celý web podle své hodnosti, má obsidiánový vzhled „Obsidian“ a záložku Whiteboard.
+// Nepřiřazení: Founder/Council = Nelegál (aby se nikdy nezamkli), ostatní = DEFAULT_SCOPE (výchozí „legal“,
+// jde změnit proměnnou prostředí DEFAULT_SCOPE=illegal).
+const SCOPES_FILE = path.join(DATA_DIR, 'scopes.json');
+let SCOPES_CACHE = null;
+function loadScopes() {
+  if (SCOPES_CACHE) return SCOPES_CACHE;
+  try { SCOPES_CACHE = JSON.parse(fs.readFileSync(SCOPES_FILE, 'utf8')) || {}; } catch { SCOPES_CACHE = {}; }
+  return SCOPES_CACHE;
+}
+function saveScopes(map) { SCOPES_CACHE = map; try { writeJsonAtomic(SCOPES_FILE, map); } catch (e) { console.error('[SCOPES]', e.message); } }
+const DEFAULT_SCOPE = (process.env.DEFAULT_SCOPE || 'legal') === 'illegal' ? 'illegal' : 'legal';
+function explicitScope(userId) { const v = loadScopes()[String(userId)]; return v === 'legal' || v === 'illegal' ? v : null; }
+function scopeFor(userId, realLevel) { return explicitScope(userId) || (realLevel === 1 ? 'illegal' : DEFAULT_SCOPE); }
+
+function applyScope(req, res, next) {
+  if (req.session && req.session.userId) {
+    const real = req.session.realAccessLevel ?? req.session.accessLevel ?? 3;
+    req.session.scope = (real === 1 && req.session.viewAsScope) ? req.session.viewAsScope : scopeFor(req.session.userId, real);
+  }
+  next();
+}
+
+// Co smí vidět / volat Legál. Founder/Council (skutečná úroveň 1) bránou prochází vždy, aby šel Legál/Nelegál kdykoli změnit.
+const LEGAL_PAGES = new Set(['/', '/home', '/denik', '/garaz', '/nemovitosti', '/rodokmen', '/profil', '/logout']);
+const LEGAL_PREFIX = ['/garage-uploads/', '/nemovitosti-uploads/', '/rodokmen-uploads/', '/card-uploads/', '/gallery-uploads/'];
+function legalAllowed(req) {
+  const p = req.path, m = req.method;
+  if (LEGAL_PAGES.has(p)) return true;
+  if (LEGAL_PREFIX.some(x => p.startsWith(x))) return true;
+  if (p.startsWith('/api/notes')) return true;                                   // Deník
+  if (p === '/api/events' || p === '/api/online-members' || p === '/api/search' || p === '/api/ic-names' || p === '/api/season' || p === '/api/evelyn/brief') return m === 'GET';
+  if (p === '/api/garage' || p === '/api/nemovitosti' || p === '/api/rodokmen') return m === 'GET';
+  if (p.startsWith('/api/me/')) return p !== '/api/me/history' && p !== '/api/me/export';
+  if (p === '/api/health') return true;
+  return false;
+}
+function scopeGate(req, res, next) {
+  if (!req.session || !req.session.userId) return next();
+  if ((req.session.realAccessLevel ?? req.session.accessLevel ?? 3) === 1) return next();
+  if (req.session.scope !== 'legal') return next();
+  if (legalAllowed(req)) return next();
+  if (req.path.startsWith('/api/')) return res.status(403).json({ ok: false, error: 'Tuto sekci nemáš k dispozici' });
+  return res.redirect('/home');
+}
+function requireWhiteboard(req, res, next) {
+  const real = req.session.realAccessLevel ?? req.session.accessLevel ?? 3;
+  if (real === 1 || req.session.scope === 'illegal') return next();
+  if (req.path.startsWith('/api/')) return res.status(403).json({ ok: false, error: 'Whiteboard je jen pro Nelegál' });
+  return res.redirect('/home');
+}
+
+function renderLegalHome(req) {
+  const { baseStyles } = require('./styles');
+  const { renderNav } = require('./nav');
+  const tiles = [
+    ['/denik', 'Deník', 'Tvůj osobní poznámkový blok.'],
+    ['/garaz', 'Garáž', 'Veřejné vozy rodiny.'],
+    ['/nemovitosti', 'Nemovitosti', 'Veřejné nemovitosti rodiny.'],
+    ['/rodokmen', 'Rodokmen', 'Rodina Sinclair &amp; Vass — kdo je kdo.'],
+  ];
+  return `<!DOCTYPE html><html lang="cs"><head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Caledonia — Domů</title>
+  ${baseStyles()}
+  </head><body>
+  ${renderNav(req, 'home')}
+  <main>
+    <div style="text-align:center;padding:2.2rem 0 2.6rem">
+      <img src="/seal.png" alt="VassClair" style="width:170px;margin-bottom:1.2rem;filter:drop-shadow(0 0 30px rgba(110,140,45,0.4))">
+      <div class="page-label">Caledonia · VassClair</div>
+      <h1 class="page-title" style="font-size:2.8rem">Vítej, ${escapeHtml((req.session.icName || '').split(' ')[0] || 'člene')}.</h1>
+      <p class="page-sub" style="max-width:560px;margin:0.8rem auto 0">Caledonia vznikla spojením rodin Sinclair a Vass. Tady najdeš vše, co je určeno pro tebe.</p>
+    </div>
+    <div class="nav-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:1rem;max-width:1000px;margin:0 auto">
+      ${tiles.map(t => `<a href="${t[0]}" class="nav-card" style="text-decoration:none;display:block"><div class="nav-card-title" style="font-size:1.25rem;margin-bottom:0.3rem">${t[1]}</div><div class="nav-card-desc">${t[2]}</div></a>`).join('')}
+    </div>
+  </main>
+  </body></html>`;
+}
+
+// ── Admin: příděl Legál/Nelegál + veřejné vozy ──
+app.get('/api/admin/scopes', requireAuth, requireFounderCouncil, (req, res) => {
+  const users = db.prepare('SELECT * FROM users').all();
+  const members = users.map(u => ({ id: u.id, icName: u.ic_name, level: u.access_level || 3, scope: scopeFor(u.id, u.access_level || 3), assigned: !!explicitScope(u.id) }))
+    .sort((a, b) => (a.icName || '').localeCompare(b.icName || '', 'cs'));
+  const cars = loadGarage().map(c => ({ id: c.id, spz: c.spz, nazev: c.nazev, verejne: !!c.verejne }));
+  res.json({ ok: true, members, cars, defaultScope: DEFAULT_SCOPE, viewAsScope: req.session.viewAsScope || null });
+});
+app.post('/api/admin/scopes', requireAuth, requireFounderCouncil, (req, res) => {
+  const userId = parseInt(req.body.userId);
+  const scope = (req.body.scope || '').toString();
+  if (!Number.isInteger(userId) || !db.prepare('SELECT * FROM users WHERE id = ?').get(userId)) return res.json({ ok: false, error: 'Člen nenalezen' });
+  const map = { ...loadScopes() };
+  if (scope === 'legal' || scope === 'illegal') map[String(userId)] = scope;
+  else if (scope === '') delete map[String(userId)];
+  else return res.json({ ok: false, error: 'Neplatný příděl' });
+  saveScopes(map);
+  res.json({ ok: true });
+});
+app.post('/api/admin/scopes-bulk', requireAuth, requireFounderCouncil, (req, res) => {
+  const scope = (req.body.scope || '').toString();
+  if (scope !== 'legal' && scope !== 'illegal') return res.json({ ok: false, error: 'Neplatný příděl' });
+  const onlyUnassigned = req.body.onlyUnassigned !== false;
+  const map = { ...loadScopes() };
+  let n = 0;
+  db.prepare('SELECT * FROM users').all().forEach(u => {
+    if (onlyUnassigned && map[String(u.id)]) return;
+    if ((u.access_level || 3) === 1) return; // vedení nechat být
+    map[String(u.id)] = scope; n++;
+  });
+  saveScopes(map);
+  res.json({ ok: true, changed: n });
+});
+app.post('/api/admin/garage-public', requireAuth, requireFounderCouncil, (req, res) => {
+  const cars = loadGarage();
+  const car = cars.find(c => c.id === (req.body.id || '').toString());
+  if (!car) return res.json({ ok: false, error: 'Vůz nenalezen' });
+  car.verejne = !!req.body.verejne;
+  saveGarage(cars);
+  res.json({ ok: true });
+});
+app.post('/api/admin/view-as-scope', requireAuth, requireFounderCouncil, (req, res) => {
+  const v = (req.body.scope || '').toString();
+  req.session.viewAsScope = (v === 'legal' || v === 'illegal') ? v : null;
+  res.json({ ok: true, viewAsScope: req.session.viewAsScope });
 });
 
 // ══════════════════════════════════════════════════════════════════════
@@ -878,6 +1013,123 @@ app.delete('/api/rodokmen/vazby/:id', requireAuth, requireRodokmenEdit, (req, re
   res.json({ ok: true });
 });
 
+// ══════════════════════════════════════════════════════════════════════
+// WHITEBOARD — interaktivní bílá tabule pro plánování akcí (jen Nelegál)
+// ══════════════════════════════════════════════════════════════════════
+// Index tabulí je ve whiteboards.json, objekty každé tabule v samostatném wb-<id>.json (ve Volume).
+// Klient posílá jen změněné objekty; server je slučuje podle časové značky `u` (novější vyhrává),
+// smazané objekty drží jako „náhrobky“ {del:true}. Každý objekt má `v` = verze tabule při posledním zápisu,
+// takže ostatní klienti si přes /changes?since=… stáhnou jen to, co se změnilo (polling, žádné SSE).
+const WB_INDEX_FILE = path.join(DATA_DIR, 'whiteboards.json');
+const WB_UPLOADS_DIR = path.join(DATA_DIR, 'whiteboard-uploads');
+if (!fs.existsSync(WB_UPLOADS_DIR)) { try { fs.mkdirSync(WB_UPLOADS_DIR, { recursive: true }); } catch (e) { console.error('[WHITEBOARD]', e.message); } }
+const WB_MAX_OBJECTS = 6000;
+const WB_TOMBSTONE_MS = 30 * 24 * 3600 * 1000;
+function wbId(prefix) { return `${prefix}_${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`; }
+function wbSafeId(id) { return /^[a-z0-9_]{3,60}$/i.test(id || '') ? id : null; }
+function loadWbIndex() { try { const d = JSON.parse(fs.readFileSync(WB_INDEX_FILE, 'utf8')); return Array.isArray(d.boards) ? d : { boards: [] }; } catch { return { boards: [] }; } }
+function saveWbIndex(d) { try { writeJsonAtomic(WB_INDEX_FILE, d); } catch (e) { console.error('[WHITEBOARD]', e.message); } }
+function wbFile(id) { return path.join(DATA_DIR, `wb-${id}.json`); }
+function loadWbBoard(id) { try { const d = JSON.parse(fs.readFileSync(wbFile(id), 'utf8')); return { version: d.version || 0, objects: Array.isArray(d.objects) ? d.objects : [] }; } catch { return { version: 0, objects: [] }; } }
+function saveWbBoard(id, d) { try { writeJsonAtomic(wbFile(id), d); } catch (e) { console.error('[WHITEBOARD]', e.message); } }
+
+app.get('/whiteboard-uploads/:filename', (req, res) => {
+  const safeName = path.basename(req.params.filename);
+  res.sendFile(path.join(WB_UPLOADS_DIR, safeName), (err) => { if (err) res.status(404).end(); });
+});
+
+app.get('/api/whiteboard/boards', requireAuth, requireWhiteboard, (req, res) => {
+  res.json({ ok: true, boards: loadWbIndex().boards.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)) });
+});
+app.post('/api/whiteboard/boards', requireAuth, requireWhiteboard, (req, res) => {
+  const name = sanitizeText(req.body.name, 80) || 'Nová tabule';
+  const idx = loadWbIndex();
+  const board = { id: wbId('wb'), name, createdBy: req.session.icName, createdAt: Date.now(), updatedAt: Date.now(), updatedBy: req.session.icName };
+  idx.boards.push(board);
+  saveWbIndex(idx);
+  saveWbBoard(board.id, { version: 0, objects: [] });
+  res.json({ ok: true, board });
+});
+app.put('/api/whiteboard/boards/:id', requireAuth, requireWhiteboard, (req, res) => {
+  const idx = loadWbIndex();
+  const b = idx.boards.find(x => x.id === req.params.id);
+  if (!b) return res.json({ ok: false, error: 'Tabule nenalezena' });
+  const name = sanitizeText(req.body.name, 80);
+  if (!name) return res.json({ ok: false, error: 'Vyplň název' });
+  b.name = name; saveWbIndex(idx);
+  res.json({ ok: true, board: b });
+});
+app.delete('/api/whiteboard/boards/:id', requireAuth, requireWhiteboard, (req, res) => {
+  const idx = loadWbIndex();
+  const b = idx.boards.find(x => x.id === req.params.id);
+  if (!b) return res.json({ ok: false, error: 'Tabule nenalezena' });
+  if (b.createdBy !== req.session.icName && (req.session.realAccessLevel ?? req.session.accessLevel ?? 3) > 2) {
+    return res.status(403).json({ ok: false, error: 'Tabuli smí smazat jen její autor nebo vedení' });
+  }
+  idx.boards = idx.boards.filter(x => x.id !== b.id); saveWbIndex(idx);
+  const data = loadWbBoard(b.id);
+  data.objects.forEach(o => { if (o.src && o.src.startsWith('/whiteboard-uploads/')) fs.unlink(path.join(WB_UPLOADS_DIR, path.basename(o.src)), () => {}); });
+  fs.unlink(wbFile(b.id), () => {});
+  res.json({ ok: true });
+});
+app.get('/api/whiteboard/boards/:id', requireAuth, requireWhiteboard, (req, res) => {
+  const b = loadWbIndex().boards.find(x => x.id === req.params.id);
+  if (!b || !wbSafeId(b.id)) return res.json({ ok: false, error: 'Tabule nenalezena' });
+  const d = loadWbBoard(b.id);
+  res.json({ ok: true, board: b, version: d.version, objects: d.objects.filter(o => !o.del) });
+});
+app.get('/api/whiteboard/boards/:id/changes', requireAuth, requireWhiteboard, (req, res) => {
+  const b = loadWbIndex().boards.find(x => x.id === req.params.id);
+  if (!b) return res.json({ ok: false, error: 'Tabule nenalezena' });
+  const since = parseInt(req.query.since) || 0;
+  const d = loadWbBoard(b.id);
+  res.json({ ok: true, version: d.version, changes: d.objects.filter(o => (o.v || 0) > since), meta: { name: b.name, updatedBy: b.updatedBy, updatedAt: b.updatedAt } });
+});
+app.post('/api/whiteboard/boards/:id/save', requireAuth, requireWhiteboard, (req, res) => {
+  const idx = loadWbIndex();
+  const b = idx.boards.find(x => x.id === req.params.id);
+  if (!b) return res.json({ ok: false, error: 'Tabule nenalezena' });
+  const incoming = Array.isArray(req.body.objects) ? req.body.objects.slice(0, 1500) : [];
+  const baseVersion = parseInt(req.body.baseVersion) || 0;
+  const d = loadWbBoard(b.id);
+  const map = new Map(d.objects.map(o => [o.id, o]));
+  const version = d.version + 1;
+  const now = Date.now();
+  let wrote = 0;
+  for (const raw of incoming) {
+    const id = wbSafeId(raw && raw.id);
+    if (!id || typeof raw.t !== 'string') continue;
+    const cur = map.get(id);
+    const u = Number(raw.u) || now;
+    if (cur && (cur.u || 0) > u) continue;                        // na serveru je novější verze
+    if (!cur && map.size >= WB_MAX_OBJECTS) continue;
+    const o = { id, t: raw.t.slice(0, 12), u, v: version, by: req.session.icName };
+    if (raw.del) o.del = true;
+    else {
+      ['x', 'y', 'w', 'h', 'x1', 'y1', 'x2', 'y2', 'sw', 'fs', 'z', 'rot'].forEach(k => { if (typeof raw[k] === 'number' && isFinite(raw[k])) o[k] = raw[k]; });
+      ['c', 'fill', 'txt'].forEach(k => { if (typeof raw[k] === 'string') o[k] = raw[k].slice(0, k === 'txt' ? 2000 : 40); });
+      if (typeof raw.src === 'string' && raw.src.startsWith('/whiteboard-uploads/')) o.src = raw.src;
+      if (Array.isArray(raw.pts)) o.pts = raw.pts.slice(0, 6000).map(n => Number(n)).filter(n => isFinite(n));
+    }
+    map.set(id, o); wrote++;
+  }
+  let objects = [...map.values()].filter(o => !(o.del && now - (o.u || 0) > WB_TOMBSTONE_MS));
+  saveWbBoard(b.id, { version, objects });
+  b.updatedAt = now; b.updatedBy = req.session.icName; saveWbIndex(idx);
+  res.json({ ok: true, version, wrote, changes: objects.filter(o => (o.v || 0) > baseVersion && o.v !== version) });
+});
+app.post('/api/whiteboard/upload', requireAuth, requireWhiteboard, (req, res) => {
+  const m = (req.body.image || '').toString().match(/^data:image\/(png|jpe?g|webp|gif);base64,(.+)$/);
+  if (!m) return res.json({ ok: false, error: 'Neplatný obrázek' });
+  const buffer = Buffer.from(m[2], 'base64');
+  if (buffer.length > 6 * 1024 * 1024) return res.json({ ok: false, error: 'Obrázek je příliš velký (max 6 MB)' });
+  const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+  const filename = `wb_${Date.now()}_${Math.floor(Math.random() * 1e6)}.${ext}`;
+  try { fs.writeFileSync(path.join(WB_UPLOADS_DIR, filename), buffer); res.json({ ok: true, url: `/whiteboard-uploads/${filename}` }); }
+  catch (e) { console.error('[WHITEBOARD IMG]', e.message); res.json({ ok: false, error: 'Obrázek se nepodařilo uložit' }); }
+});
+app.get('/whiteboard', requireAuth, requireWhiteboard, (req, res) => res.send(renderWhiteboard(req)));
+
 // ── SKLAD — CENÍK ──
 const CENIK_FILE = path.join(DATA_DIR, 'cenik.json');
 const CENIK_DEFAULT = {
@@ -1196,9 +1448,12 @@ const sseClients = new Set();
 function broadcastSSE(event, data) {
   const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const client of sseClients) {
+    // Legál nesmí dostávat události ze skladu, účetnictví apod.
+    if (client.albionScope === 'legal' && !LEGAL_SSE_EVENTS.has(event)) continue;
     try { client.write(msg); } catch {}
   }
 }
+const LEGAL_SSE_EVENTS = new Set(['seasonChange', 'garageUpdate', 'nemovitostiUpdate', 'achievementUpdate']);
 
 // nav.js má už dlouho posluchač na SSE event 'achievementUpdate' (bell toast
 // "Vyznamenání · Label — Uživatel"), ale nikdy se neemitoval — grant() v
@@ -1224,6 +1479,7 @@ app.get('/api/events', requireAuth, (req, res) => {
   res.flushHeaders();
   res.write(`event: ping\ndata: ok\n\n`);
   res.albionIcName = req.session.icName;
+  res.albionScope = req.session.scope;
   sseClients.add(res);
   req.on('close', () => sseClients.delete(res));
 });
@@ -1541,14 +1797,14 @@ app.get('/api/search', requireAuth, (req, res) => {
     });
   } catch (e) {}
   try {
-    loadGarage().forEach(c => {
+    loadGarage().filter(c => req.session.scope !== 'legal' || c.verejne === true).forEach(c => {
       if ((c.spz || '').toLowerCase().includes(q) || (c.nazev || '').toLowerCase().includes(q)) {
         results.push({ type: 'vůz', label: `${c.spz} — ${c.nazev}`, href: '/garaz' });
       }
     });
   } catch (e) {}
   try {
-    loadNemovitosti().forEach(n => {
+    loadNemovitosti().filter(n => req.session.scope !== 'legal' || n.viditelnost !== 'vedeni').forEach(n => {
       if ((n.nazev || '').toLowerCase().includes(q) || (n.postal || '').toLowerCase().includes(q)) {
         results.push({ type: 'nemovitost', label: n.nazev, href: '/nemovitosti' });
       }
@@ -1566,7 +1822,8 @@ app.get('/api/search', requireAuth, (req, res) => {
       if ((p.jmeno || '').toLowerCase().includes(q)) results.push({ type: 'rodokmen', label: p.jmeno, href: '/rodokmen' });
     });
   } catch (e) {}
-  res.json({ ok: true, results: results.slice(0, 25) });
+  const out = req.session.scope === 'legal' ? results.filter(r => r.type === 'vůz' || r.type === 'nemovitost' || r.type === 'rodokmen') : results;
+  res.json({ ok: true, results: out.slice(0, 25) });
 });
 
 // ── ADMIN — správa členů (Founder/Council) ───────────────────────────────────
@@ -1724,6 +1981,22 @@ function renderProfil(req, user, aliases) {
           <select id="season-select" onchange="setSeason(this.value)">
             <option value="none">Žádný</option><option value="vanoce">Vánoce</option><option value="halloween">Halloween</option><option value="novy-rok">Nový rok</option>
           </select>
+        </div>
+        <div class="card" style="grid-column:1/-1">
+          <div class="card-header"><span class="card-title">Legál / Nelegál</span><span class="card-badge">Founder/Council</span></div>
+          <p style="font-size:0.84rem;color:var(--ivory-dim);margin-bottom:1rem;line-height:1.7"><strong>Legál</strong> vidí jen Deník, veřejné vozy, veřejné nemovitosti a Rodokmen (vzhled Caledonia). <strong>Nelegál</strong> vidí celý web podle své hodnosti, vzhled je Obsidian a má záložku Whiteboard. Nepřiřazení členové jsou <strong id="scope-default">Legál</strong>, vedení je bez přídělu Nelegál.</p>
+          <div style="display:flex;gap:0.6rem;flex-wrap:wrap;margin-bottom:1rem">
+            <button class="modal-btn-cancel" style="padding:0.4rem 0.9rem" onclick="bulkScope('illegal')">Nepřiřazené → Nelegál</button>
+            <button class="modal-btn-cancel" style="padding:0.4rem 0.9rem" onclick="bulkScope('legal')">Nepřiřazené → Legál</button>
+            <span style="flex:1"></span>
+            <button class="modal-btn-cancel" style="padding:0.4rem 0.9rem" onclick="previewScope('legal')">Náhled jako Legál</button>
+            <button class="modal-btn-cancel" style="padding:0.4rem 0.9rem" onclick="previewScope('illegal')">Náhled jako Nelegál</button>
+            <button class="modal-btn-cancel" style="padding:0.4rem 0.9rem" onclick="previewScope('')">Zrušit náhled</button>
+          </div>
+          <div id="scope-list"><div class="ledger-loading">Načítám členy…</div></div>
+          <div class="folio-rule tight"></div>
+          <div class="panel-list-label" style="font-family:var(--font-label);font-size:0.58rem;letter-spacing:0.2em;text-transform:uppercase;color:var(--brass);margin-bottom:0.8rem">Veřejné vozy (vidí je i Legál)</div>
+          <div id="scope-cars"><div class="ledger-loading">Načítám vozy…</div></div>
         </div>
         <div class="card" style="grid-column:1/-1">
           <div class="card-header"><span class="card-title">Správa členů</span><span class="card-badge">Founder/Council</span></div>
@@ -1942,6 +2215,46 @@ function renderProfil(req, user, aliases) {
       }catch(e){ wrap.innerHTML='<div style="color:var(--ivory-faint)">Nelze načíst</div>'; }
     }
     loadDiscordStatus();
+
+    async function loadScopeAdmin(){
+      const list=document.getElementById('scope-list'), cars=document.getElementById('scope-cars');
+      try{
+        const res=await fetch('/api/admin/scopes',{cache:'no-store'});
+        const d=await res.json();
+        if(!d.ok){ list.innerHTML='<div style="color:var(--ivory-faint)">Nelze načíst</div>'; return; }
+        document.getElementById('scope-default').textContent = d.defaultScope==='illegal' ? 'Nelegál' : 'Legál';
+        list.innerHTML = d.members.map(function(m){
+          return '<div class="manifest-row"><span class="mr-name">'+escHtml(m.icName||'—')+(m.assigned?'':' <span style="color:var(--ivory-faint);font-size:0.7rem">(nepřiřazeno)</span>')+'</span><span class="mr-dots"></span><span class="mr-val">'+
+            '<select data-uid="'+m.id+'" onchange="setScope(this.dataset.uid,this.value)" style="width:auto;padding:0.25rem 0.6rem"><option value="legal"'+(m.scope==='legal'?' selected':'')+'>Legál</option><option value="illegal"'+(m.scope==='illegal'?' selected':'')+'>Nelegál</option></select></span></div>';
+        }).join('') || ledgerEmptyHTML('Žádní členové',true);
+        cars.innerHTML = d.cars.length ? d.cars.map(function(c){
+          return '<label class="manifest-row" style="cursor:pointer"><span class="mr-name">'+escHtml(c.spz)+' — '+escHtml(c.nazev)+'</span><span class="mr-dots"></span><span class="mr-val"><input type="checkbox" data-cid="'+escHtml(c.id)+'"'+(c.verejne?' checked':'')+' onchange="setCarPublic(this.dataset.cid,this.checked)" style="width:auto"></span></label>';
+        }).join('') : ledgerEmptyHTML('Žádné vozy v garáži',true);
+      }catch(e){ list.innerHTML='<div style="color:var(--ivory-faint)">Nelze načíst</div>'; }
+    }
+    async function setScope(userId, scope){
+      const res=await fetch('/api/admin/scopes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({userId:parseInt(userId),scope})});
+      const d=await res.json();
+      if(d.ok) showToast('Příděl uložen'); else showToast(d.error||'Chyba', true);
+    }
+    async function bulkScope(scope){
+      if(!confirm('Nastavit všem dosud nepřiřazeným členům (mimo vedení) příděl '+(scope==='illegal'?'Nelegál':'Legál')+'?')) return;
+      const res=await fetch('/api/admin/scopes-bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope,onlyUnassigned:true})});
+      const d=await res.json();
+      if(d.ok){ showToast('Změněno: '+d.changed+' členů'); loadScopeAdmin(); } else showToast(d.error||'Chyba', true);
+    }
+    async function setCarPublic(id, verejne){
+      const res=await fetch('/api/admin/garage-public',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,verejne})});
+      const d=await res.json();
+      if(d.ok) showToast(verejne?'Vůz je nově veřejný':'Vůz už není veřejný'); else showToast(d.error||'Chyba', true);
+    }
+    async function previewScope(scope){
+      const res=await fetch('/api/admin/view-as-scope',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope})});
+      const d=await res.json();
+      if(d.ok) location.href='/home'; else showToast(d.error||'Chyba', true);
+    }
+    window.setScope=setScope; window.bulkScope=bulkScope; window.setCarPublic=setCarPublic; window.previewScope=previewScope;
+    loadScopeAdmin();
     ` : ''}
   </script>
   </body></html>`;
@@ -2676,7 +2989,8 @@ app.post('/api/weed-timers/remove', requireAuth, (req, res) => {
 
 // ── API — GARÁŽ ──
 app.get('/api/garage', requireAuth, (req, res) => {
-  const cars = loadGarage().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  let cars = loadGarage().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  if (req.session.scope === 'legal') cars = cars.filter(c => c.verejne === true);   // Legál vidí jen veřejné vozy
   res.json({ ok: true, cars });
 });
 
@@ -2714,6 +3028,7 @@ app.post('/api/garage', requireAuth, async (req, res) => {
     kupil,
     ucel: ucel || '',
     image: imagePath,
+    verejne: req.body.verejne === true,
     pridal: req.session.icName,
     createdAt: Date.now(),
     createdAtText: sheets.timestamp ? sheets.timestamp() : new Date().toLocaleString('cs-CZ'),
@@ -2751,6 +3066,7 @@ app.put('/api/garage/:id', requireAuth, async (req, res) => {
   car.cena = cenaNum;
   car.kupil = kupil || car.kupil;
   car.ucel = ucel || '';
+  if (req.body.verejne !== undefined) car.verejne = req.body.verejne === true;
   if (image) car.image = await saveGarageImage(image, car.image);
   else if (image === '') {
     if (car.image && car.image.startsWith('/garage-uploads/')) {
@@ -2812,7 +3128,7 @@ async function saveNemovitostImage(dataUrl) {
 
 app.get('/api/nemovitosti', requireAuth, (req, res) => {
   const all = loadNemovitosti().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  const visible = isVedeniSession(req) ? all : all.filter(n => n.viditelnost !== 'vedeni');
+  const visible = (isVedeniSession(req) && req.session.scope !== 'legal') ? all : all.filter(n => n.viditelnost !== 'vedeni');
   res.json({ ok: true, items: visible });
 });
 
@@ -3392,6 +3708,10 @@ app.get('/api/daily-brief', requireAuth, requireAccess('statistiky'), async (req
 
 // ── API — EVELYN ASHCROFT ──
 app.get('/api/evelyn/brief', requireAuth, async (req, res) => {
+  if (req.session.scope === 'legal') {
+    return res.json({ ok: true, subject: `Vítej, ${req.session.icName || 'člene'}.`, lines: ['Tady najdeš Deník, veřejné vozy, veřejné nemovitosti a Rodokmen rodiny.'], tips: [],
+      actions: [{ label: 'Deník', href: '/denik' }, { label: 'Rodokmen', href: '/rodokmen' }, { label: 'Profil', href: '/profil' }] });
+  }
   const page = (req.query.page || 'home').toString();
   const accessLevel = req.session.accessLevel || 3;
   const hodina = new Date().getHours();
@@ -3517,7 +3837,8 @@ app.get('/api/me/session', requireAuth, (req, res) => {
   const accessLevel = req.session.accessLevel || 3;
   const pages = ['home','garaz','sklad','blackbook','profit-centrum','audit','statistiky','nastenska','hierarchy','kodex','lore','profil','galerie','karta','weed-sazeni'];
   const permissions = pages.filter(p => canAccess(accessLevel, p));
-  res.json({ ok: true, icName: req.session.icName, accessLevel, isAssociate: !!req.session.isAssociate, photo, permissions });
+  const legal = req.session.scope === 'legal';
+  res.json({ ok: true, icName: req.session.icName, accessLevel, isAssociate: !!req.session.isAssociate, scope: req.session.scope, photo, permissions: legal ? permissions.filter(p => ['home', 'garaz', 'profil'].includes(p)) : permissions });
 });
 
 app.get('/api/me/promotions/pending', requireAuth, (req, res) => {
@@ -4265,6 +4586,7 @@ app.get('/api/me/history', requireAuth, async (req, res) => {
 });
 
 app.get('/home', requireAuth, async (req, res) => {
+  if (req.session.scope === 'legal') return res.send(renderLegalHome(req));
   try {
     const [zbrane, weed, drogy, chemky, ucet, recentUcet, recentZbrane, recentWeed, recentDrogy, recentChemky] = await Promise.all([
       sheets.getStockSummary('Zbraně').catch(() => ({})),

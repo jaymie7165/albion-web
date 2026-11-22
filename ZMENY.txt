@@ -1,8 +1,15 @@
-OPRAVA ROLI (Discord -> web)
+LEGAL / NELEGAL + OBSIDIAN + WHITEBOARD
 Nahraj na GitHub (zachovej cesty), pak Railway redeploy. Tenhle soubor nenahravej.
 
-  roles.js   - NOVE: role lze doplnit/prepsat v Railway Variables (ROLE_ID_COUNCIL=id1,id2 ...), diagnosticka funkce
-  server.js  - opravy kontroly roli (viz nize) + karta "Moje role z Discordu" na strance Profil
+NOVE:   views/whiteboard.js, public/js/whiteboard.js
+ZMENENE: server.js, nav.js  (ostatni soubory jsou beze zmeny oproti minule verzi)
 
-Kdyz se po nasazeni hodnost porad nezobrazuje spravne: otevri Profil -> "Moje role z Discordu" a posli mi, co tam vidis.
-Dalsi soubory v zipu (styles, nav, views, public) jsou beze zmeny oproti minule verzi.
+!! PO NASAZENI (dulezite) !!
+Nepriradeni clenove jsou ve vychozim stavu LEGAL (vidi jen Denik, verejne vozy a nemovitosti, Rodokmen).
+Vedeni (Founder/Council) je bez priklidu NELEGAL, aby se nikdy nezamklo.
+-> Profil -> zalozka Organizace -> karta "Legal / Nelegal":
+   * tlacitko "Nepriazene -> Nelegal" zachova dosavadni stav vsem, pak jednotlivcum nastavis Legal
+   * nebo v Railway Variables nastav DEFAULT_SCOPE=illegal (vychozi pro nepriazene bude Nelegal)
+-> stejna karta: "Verejne vozy" - zaskrtni, ktera auta uvidi i Legal.
+
+VOLITELNE: public/logo-obsidian.png = vlastni logo pro Obsidian (jinak se pouzije stavajici logo v sedem provedeni).

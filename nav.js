@@ -39,12 +39,53 @@ const ICONS = {
   statistiky: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="10" width="4" height="10"/><rect x="10" y="5" width="4" height="15"/><rect x="17" y="13" width="4" height="7"/></svg>',
   leaderboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 21h8M12 17v4M7 4h10v4a5 5 0 0 1-10 0Z"/></svg>',
   achievements: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="8" r="6"/><path d="M9 13.5 7 21l5-3 5 3-2-7.5"/></svg>',
+  whiteboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20l4-4 4 4"/><path d="M7 12l3-3 3 2 4-4"/></svg>',
   navigator: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="m8 16 2-6 6-2-2 6z"/></svg>',
   darkchat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-4-1L3 20l1.5-5.5A8.5 8.5 0 1 1 21 11.5Z"/></svg>',
   profil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="8" r="3.4"/><path d="M5 20c0-4 3.2-6.5 7-6.5s7 2.5 7 6.5"/></svg>',
   settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>',
   logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>',
 };
+
+const _fs = require('fs');
+const _path = require('path');
+const HAS_OBSIDIAN_LOGO = (() => { try { return _fs.existsSync(_path.join(__dirname, 'public', 'logo-obsidian.png')); } catch (e) { return false; } })();
+
+// Obsidiánový vzhled pro Nelegál: přebíjí paletu z styles.js (proměnné na body mají přednost před :root)
+// a přepíše název „Caledonia“ → „Obsidian“ i v textech stránek, které se načítají později.
+const OBSIDIAN_CSS = `
+    html:root body, html:root body.light {
+      --noir:#05060A; --panel:#0B0D13; --panel2:#10131B; --panel3:#161A25; --panel4:#1D2230;
+      --oxblood:#2A3257; --oxblood-bright:#A3AEE6; --oxblood-glow:rgba(163,174,230,0.26); --oxblood-faint:rgba(163,174,230,0.10); --border-oxblood:rgba(163,174,230,0.36);
+      --brass:#AEB7CB; --brass-bright:#E0E6F4; --brass-dim:rgba(224,230,244,0.22); --brass-faint:rgba(224,230,244,0.07); --brass-line:rgba(224,230,244,0.26);
+      --amber:#8F99B8; --amber-bright:#B7C1E4;
+      --ivory:#EEF0F7; --ivory-dim:#BCC2D2; --ivory-faint:#858B9E;
+      --border:rgba(224,230,244,0.11); --border-hover:rgba(224,230,244,0.28); --border-brass:rgba(224,230,244,0.22);
+      --input-bg:rgba(6,7,11,0.74); --seal-deep:#0B0E1E;
+      --shadow:0 24px 64px rgba(0,0,0,0.62); --shadow-card:0 6px 26px rgba(0,0,0,0.5);
+      background:#05060A;
+    }
+    html:root body::before{background:radial-gradient(ellipse 70% 50% at 85% -5%,rgba(120,134,215,0.16),transparent 70%),radial-gradient(ellipse 55% 45% at 5% 105%,rgba(70,82,150,0.15),transparent 70%) !important}
+    html:root body .sb-brand img{filter:${HAS_OBSIDIAN_LOGO ? 'none' : 'grayscale(1) contrast(1.15) brightness(1.15)'} drop-shadow(0 0 18px rgba(150,165,235,0.35))}
+    html:root body .dash-statement::after,html:root body .rk-hero::after{filter:grayscale(1) brightness(1.2)}
+  `;
+const OBSIDIAN_JS = `
+  (function(){
+    var RULES=[[/Caledonia\\s*·\\s*VassClair/g,'Obsidian'],[/VassClair\\s*·\\s*Sinclair\\s*&\\s*Vass/g,'Private network'],[/CALEDONIA/g,'OBSIDIAN'],[/Caledonie/g,'Obsidian'],[/Caledonia/g,'Obsidian']];
+    function fix(str){ for(var i=0;i<RULES.length;i++) str=str.replace(RULES[i][0],RULES[i][1]); return str; }
+    function walk(root){
+      var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),n,list=[];
+      while((n=w.nextNode())){ var p=n.parentNode&&n.parentNode.nodeName; if(p==='SCRIPT'||p==='STYLE'||p==='TEXTAREA') continue; if(/Caledonia|CALEDONIA|Caledonie/.test(n.nodeValue)) list.push(n); }
+      list.forEach(function(t){ t.nodeValue=fix(t.nodeValue); });
+    }
+    document.title=fix(document.title);
+    document.body.classList.add('obsidian');
+    if(${HAS_OBSIDIAN_LOGO ? 'true' : 'false'}){ document.querySelectorAll('.sb-brand img').forEach(function(i){ i.src='/logo-obsidian.png'; }); }
+    walk(document.body);
+    var busy=false;
+    new MutationObserver(function(){ if(busy) return; busy=true; setTimeout(function(){ walk(document.body); busy=false; },60); }).observe(document.body,{childList:true,subtree:true});
+  })();
+`;
 
 function renderNav(req, active) {
   const ic = req.session.icName;
@@ -61,7 +102,7 @@ function renderNav(req, active) {
   // (Dashboard/Evidence/Finance/Organizace/Analytika), liší se jen obsah
   // jednotlivých skupin podle canAccess(). Weed a Weed Timer byly dřív dvě
   // položky vedoucí na tutéž stránku — sloučeno do jedné ("Weed").
-  const GROUPS = [
+  let GROUPS = [
     { id: 'dashboard', label: 'Dashboard', links: [{ id: 'home', label: 'Dashboard', href: '/home', icon: ICONS.home }] },
     { id: 'osobni', label: 'Osobní', links: [{ id: 'denik', label: 'Deník', href: '/denik', icon: ICONS.denik }] },
     {
@@ -119,6 +160,17 @@ function renderNav(req, active) {
     },
   ].filter(g => g.links.length);
 
+  // ── PŘÍDĚL LEGÁL / NELEGÁL ──────────────────────────────────────────────
+  const scope = (req.session && req.session.scope) || 'illegal';
+  const isLegal = scope === 'legal';
+  const LEGAL_IDS = ['home', 'denik', 'garaz', 'nemovitosti', 'rodokmen'];
+  if (isLegal) {
+    GROUPS = GROUPS.map(g => Object.assign({}, g, { links: g.links.filter(l => LEGAL_IDS.includes(l.id)) })).filter(g => g.links.length);
+  } else {
+    const org = GROUPS.find(g => g.id === 'organizace');
+    if (org) org.links.unshift({ id: 'whiteboard', label: 'Whiteboard', href: '/whiteboard', icon: ICONS.whiteboard });
+  }
+
   const sidebarInner = GROUPS.map(g => `
         <div class="sb-eyebrow">${g.label}</div>
         ${g.links.map(l => `<a href="${l.href}" class="sb-link${l.id === active ? ' active' : ''}">${l.icon}<span>${l.label}</span></a>`).join('')}
@@ -126,7 +178,10 @@ function renderNav(req, active) {
 
   const mobileDrawerHtml = GROUPS.map(g => `<div class="md-group-label">${g.label}</div>${g.links.map(l => `<a href="${l.href}" class="${l.id === active ? 'active' : ''}">${l.label}</a>`).join('')}`).join('');
 
+  const obsidianBlock = isLegal ? '' : `<style id="obsidian-theme">${OBSIDIAN_CSS}</style>`;
+  const obsidianScript = isLegal ? '' : `<script>${OBSIDIAN_JS}</script>`;
   return `
+    ${obsidianBlock}
     <div class="app-sidebar" id="appSidebar">
       <a href="/home" class="sb-brand">
         <img src="/logo.png" alt="Caledonia">
@@ -236,6 +291,7 @@ function renderNav(req, active) {
       </div>
     </div>
 
+    ${obsidianScript}
     <script>
       const navBurger = document.getElementById('navBurger');
       const navOverlay = document.getElementById('navOverlay');
