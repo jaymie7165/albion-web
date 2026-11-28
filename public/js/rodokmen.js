@@ -517,7 +517,7 @@
       var badge = isSel ? pill(x0 + NODE_W - 10, ps.top, 'POHLED Z', '#d9ad5c', '#181a13') : (lab ? pill(x0 + NODE_W - 10, ps.top, kinText(lab, p), '#181a13', '#e6c97c', '#d9ad5c') : '');
       return '<g class="rk-node" data-k="' + esc(k) + '" style="cursor:pointer;opacity:' + (dim ? 0.36 : 1) + '"' + (isSel ? ' filter="url(#' + uid + 'gl)"' : '') + '>' +
         '<title>' + esc(p.jmeno) + (p.titul ? ' · ' + esc(p.titul) : '') + (lab ? ' — ' + esc(kinText(lab, p)) : '') + '</title>' +
-        '<rect x="' + x0 + '" y="' + ps.top + '" width="' + NODE_W + '" height="' + NODE_H + '" rx="13" filter="url(#' + uid + 'sh)" fill="url(#' + uid + (isSel ? 'cs' : 'c') + ')" stroke="' + (isSel ? '#f0d38a' : '#7a6236') + '" stroke-width="' + (isSel ? 2.4 : 1.3) + '"/>' +
+        '<rect x="' + x0 + '" y="' + ps.top + '" width="' + NODE_W + '" height="' + NODE_H + '" rx="13" fill="url(#' + uid + (isSel ? 'cs' : 'c') + ')" stroke="' + (isSel ? '#f0d38a' : '#7a6236') + '" stroke-width="' + (isSel ? 2.4 : 1.3) + '"/>' +
         photo + name + dateSvg + title + badge + pin(x0 + 16, ps.top + 5, isSel) + lsDot(x0 + NODE_W - 17, ps.top + 20, p) + '</g>';
     }
     return function (sel) {

@@ -1570,6 +1570,10 @@ app.get('/auth/callback', async (req, res) => {
 app.get('/manifest.webmanifest', (req, res) => {
   res.setHeader('Content-Type', 'application/manifest+json');
   res.json({
+    id: '/home',
+    scope: '/',
+    lang: 'cs',
+    categories: ['productivity', 'social'],
     name: 'Caledonia · VassClair',
     short_name: 'Caledonia',
     description: 'Caledonia (VassClair) — spojení rodin Sinclair a Vass — interní rejstřík organizace',
@@ -1933,6 +1937,12 @@ function renderProfil(req, user, aliases) {
       </div>
 
       <div class="card" style="grid-column:1/-1">
+        <div class="card-header"><span class="card-title">Výkon</span><span class="card-badge">Plynulost webu</span></div>
+        <p style="font-size:0.84rem;color:var(--ivory-dim);margin-bottom:1rem;line-height:1.7">Pokud ti web seká (třeba při hraní), zapni <strong>Lehký režim</strong> — vypne animace, záře a stíny. „Automaticky“ ho zapne jen na slabších počítačích. Nastavení platí jen pro tento prohlížeč.</p>
+        <select id="lite-select" style="max-width:320px"><option value="auto">Automaticky</option><option value="on">Lehký režim zapnutý</option><option value="off">Lehký režim vypnutý</option></select>
+      </div>
+
+      <div class="card" style="grid-column:1/-1">
         <div class="card-header"><span class="card-title">Moje role z Discordu</span><span class="card-badge">Oprávnění na webu</span></div>
         <p style="font-size:0.84rem;color:var(--ivory-dim);margin-bottom:1rem;line-height:1.7">Oprávnění na webu (Sklad, Účetnictví…) se berou z tvých rolí na Discordu. Po změně role se to na webu projeví do 5 minut, nebo hned po kliknutí na tlačítko níže.</p>
         <div id="roles-box"><div class="ledger-loading">Načítám…</div></div>
@@ -2082,6 +2092,17 @@ function renderProfil(req, user, aliases) {
 
     renderAliases();
 
+    (function liteInit(){
+      const sel=document.getElementById('lite-select'); if(!sel) return;
+      let v=null; try{ v=localStorage.getItem('lite'); }catch(e){}
+      sel.value = v==='1' ? 'on' : (v==='0' ? 'off' : 'auto');
+      sel.addEventListener('change', function(){
+        try{ if(sel.value==='on') localStorage.setItem('lite','1'); else if(sel.value==='off') localStorage.setItem('lite','0'); else localStorage.removeItem('lite'); }catch(e){}
+        const weak=(navigator.hardwareConcurrency||8)<=4||(navigator.deviceMemory||8)<=4;
+        document.documentElement.classList.toggle('lite', sel.value==='on'||(sel.value==='auto'&&weak));
+        showToast('Nastavení výkonu uloženo');
+      });
+    })();
     function levelName(l){ return l===1?'Founder / Council / GenK':(l===2?'Senior Member':'Member / Associate'); }
     async function loadRolesBox(){
       const box=document.getElementById('roles-box');

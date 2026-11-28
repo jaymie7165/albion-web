@@ -232,6 +232,7 @@ function renderHome(req, data) {
         let last = null;
         let x = 0;
         function step(ts){
+          if (document.hidden || document.documentElement.classList.contains('win-blur') || document.documentElement.classList.contains('lite')) { last = null; setTimeout(function(){ requestAnimationFrame(step); }, 400); return; }
           if (last === null) last = ts;
           const dt = (ts - last) / 1000;
           last = ts;
@@ -246,11 +247,12 @@ function renderHome(req, data) {
       }).catch(() => {});
 
       if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      let raf = null;
+      let raf = null, heroRect = null;
+      hero.addEventListener('mouseenter', () => { heroRect = hero.getBoundingClientRect(); });
       hero.addEventListener('mousemove', (e) => {
         if (raf) return;
         raf = requestAnimationFrame(() => {
-          const r = hero.getBoundingClientRect();
+          const r = heroRect || (heroRect = hero.getBoundingClientRect());
           hero.style.setProperty('--mx', (((e.clientX - r.left) / r.width) * 100) + '%');
           hero.style.setProperty('--my', (((e.clientY - r.top) / r.height) * 100) + '%');
           raf = null;

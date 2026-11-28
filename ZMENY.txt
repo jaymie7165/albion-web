@@ -1,17 +1,7 @@
-LEGAL / NELEGAL + OBSIDIAN + WHITEBOARD
+OPTIMALIZACE (kurzor + vykon) + PWA
 Nahraj na GitHub (zachovej cesty), pak Railway redeploy. Tenhle soubor nenahravej.
 
-NOVE:   views/whiteboard.js, public/js/whiteboard.js
-ZMENENE: server.js, nav.js  (ostatni soubory jsou beze zmeny oproti minule verzi)
+ZMENENE: styles.js, nav.js, server.js, views/home.js, public/js/rodokmen.js
+NOVE:    public/sw.js  (nahraj JEN kdyz ve slozce public zadny sw.js nemas)
 
-!! PO NASAZENI (dulezite) !!
-Nepriradeni clenove jsou ve vychozim stavu LEGAL (vidi jen Denik, verejne vozy a nemovitosti, Rodokmen).
-Vedeni (Founder/Council) je bez priklidu NELEGAL, aby se nikdy nezamklo.
--> Profil -> zalozka Organizace -> karta "Legal / Nelegal":
-   * tlacitko "Nepriazene -> Nelegal" zachova dosavadni stav vsem, pak jednotlivcum nastavis Legal
-   * nebo v Railway Variables nastav DEFAULT_SCOPE=illegal (vychozi pro nepriazene bude Nelegal)
--> stejna karta: "Verejne vozy" - zaskrtni, ktera auta uvidi i Legal.
-
-VOLITELNE: public/logo-obsidian.png = vlastni logo pro Obsidian (jinak se pouzije stavajici logo v sedem provedeni).
-
-DOPLNENO: v nabidce "Zobrazit jako" (vpravo nahore) je nove sekce "Prirazeni webu": Legal (Caledonia) / Nelegal (Obsidian).
+Lehky rezim: Profil -> karta "Vykon" (Automaticky / Zapnuty / Vypnuty).

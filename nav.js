@@ -64,6 +64,7 @@ const OBSIDIAN_CSS = `
       --input-bg:rgba(6,7,11,0.74); --seal-deep:#0B0E1E;
       --shadow:0 24px 64px rgba(0,0,0,0.62); --shadow-card:0 6px 26px rgba(0,0,0,0.5);
       background:#05060A;
+      --cursor-arrow:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M4 2 L4 19.5 L8.6 15.4 L11.7 22.2 L14.4 21 L11.4 14.4 L17.6 14.2 Z' fill='%23A3AEE6' stroke='%230B0E1E' stroke-width='1.4' stroke-linejoin='round'/></svg>") 4 2, auto; --cursor-link:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M4 2 L4 19.5 L8.6 15.4 L11.7 22.2 L14.4 21 L11.4 14.4 L17.6 14.2 Z' fill='%23E0E6F8' stroke='%230B0E1E' stroke-width='1.4' stroke-linejoin='round'/></svg>") 4 2, pointer;
     }
     html:root body::before{background:radial-gradient(ellipse 70% 50% at 85% -5%,rgba(120,134,215,0.16),transparent 70%),radial-gradient(ellipse 55% 45% at 5% 105%,rgba(70,82,150,0.15),transparent 70%) !important}
     html:root body .sb-brand img{filter:${HAS_OBSIDIAN_LOGO ? 'none' : 'grayscale(1) contrast(1.15) brightness(1.15)'} drop-shadow(0 0 18px rgba(150,165,235,0.35))}
@@ -405,51 +406,43 @@ function renderNav(req, active) {
         setTimeout(() => el.classList.remove('reward-flash','reward-pop'), 900);
       };
 
-      // ── PEČEŤNÍ KURZOR — nahrazuje kurzor myši ────────────────────────
-      (function sealCursor(){
-        if (window.matchMedia && window.matchMedia('(hover:none)').matches) return;
-        const el = document.createElement('div');
-        el.className = 'seal-cursor';
-        document.body.appendChild(el);
-        document.body.classList.add('has-seal-cursor');
-        const CLICKABLE = 'a,button,[onclick],select,input[type=checkbox],input[type=radio],.sb-link,.gal-item,.timer-card,.badge-tile';
-        let tx = 0, ty = 0, raf = null;
-        document.addEventListener('mousemove', (e) => {
-          tx = e.clientX; ty = e.clientY;
-          if (raf) return;
-          raf = requestAnimationFrame(() => {
-            el.style.transform = 'translate(' + tx + 'px,' + ty + 'px)';
-            raf = null;
-          });
-        }, { passive: true });
-        document.addEventListener('mouseover', (e) => {
-          const t = e.target && e.target.closest ? e.target.closest(CLICKABLE) : null;
-          el.classList.toggle('hover', !!t);
-        }, { passive: true });
-        document.addEventListener('mouseleave', () => { el.style.opacity = '0'; });
-        document.addEventListener('mouseenter', () => { el.style.opacity = '1'; });
+      // ── VÝKON: Lehký režim + pozastavení animací, když okno není aktivní (hraješ hru) ──
+      (function perf(){
+        const de = document.documentElement;
+        let pref = null; try { pref = localStorage.getItem('lite'); } catch (e) {}
+        const weak = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4;
+        de.classList.toggle('lite', pref === '1' || (pref === null && weak));
+        window.addEventListener('blur', () => de.classList.add('win-blur'));
+        window.addEventListener('focus', () => de.classList.remove('win-blur'));
+        if (!document.hasFocus()) de.classList.add('win-blur');
       })();
 
-      // ── SPOTLIGHT — kurzorem tažená záře na kartách, napříč úplně celým
-      // webem. Jeden delegovaný listener namísto listeneru na každý prvek —
-      // levné, funguje i na stránkách přidaných později bez jediné úpravy.
+      // ── SPOTLIGHT — kurzorem tažená záře na kartách. Jeden delegovaný listener,
+      // omezený na 1× za snímek, s uloženým rozměrem karty (dřív se při KAŽDÉM pohybu myši
+      // přepočítávalo rozložení stránky, což na slabších PC sekalo myš). ──
       (function spotlight(){
         if (window.matchMedia && window.matchMedia('(hover:none)').matches) return;
         const SEL = '.card,.nav-card,.dash-widget,.badge-tile,.stat,.finance-tile,.panel-card,.timer-card,.gal-item,.rank-item,.recipe-plaque,.weed-stat,.lead-stat-big,.shortcut-card';
-        let current = null;
+        let current = null, rect = null, raf = null, tgt = null, mx = 0, my = 0;
         document.addEventListener('mousemove', (e) => {
-          const el = e.target.closest ? e.target.closest(SEL) : null;
-          if (el !== current) {
-            if (current) current.classList.remove('spotlight-on');
-            current = el;
-            if (current) current.classList.add('spotlight-on');
-          }
-          if (el) {
-            const r = el.getBoundingClientRect();
-            el.style.setProperty('--sx', (e.clientX - r.left) + 'px');
-            el.style.setProperty('--sy', (e.clientY - r.top) + 'px');
-          }
+          if (document.documentElement.classList.contains('lite')) return;
+          tgt = e.target; mx = e.clientX; my = e.clientY;
+          if (raf) return;
+          raf = requestAnimationFrame(() => {
+            raf = null;
+            const el = tgt && tgt.closest ? tgt.closest(SEL) : null;
+            if (el !== current) {
+              if (current) current.classList.remove('spotlight-on');
+              current = el; rect = el ? el.getBoundingClientRect() : null;
+              if (current) current.classList.add('spotlight-on');
+            }
+            if (el && rect) {
+              el.style.setProperty('--sx', (mx - rect.left) + 'px');
+              el.style.setProperty('--sy', (my - rect.top) + 'px');
+            }
+          });
         }, { passive: true });
+        window.addEventListener('scroll', () => { rect = null; if (current) rect = current.getBoundingClientRect(); }, { passive: true, capture: true });
       })();
 
       // ── SCROLL REVEAL — jemné objevení karet, ne blikání. Jeden

@@ -185,7 +185,6 @@ function baseStyles() {
         background:rgba(6,9,4,0.92);border-bottom:1px solid var(--border);
         padding:0 1.8rem;display:flex;align-items:center;justify-content:space-between;gap:1.2rem;
         position:sticky;top:0;z-index:140;height:var(--nav-h);
-        backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
       }
       /* Horní bar nesmí zasahovat do prostoru levého sidebaru — dřív kreslil
          přes celou šířku obrazovky a s vyšším z-indexem (200 > 150) tak
@@ -313,18 +312,24 @@ function baseStyles() {
       @media(hover:none){.card::before,.nav-card::before,.dash-widget::before,.badge-tile::before,.stat::before,.finance-tile::before,.panel-card::before,.timer-card::before,.gal-item::before,.rank-item::before,.recipe-plaque::before,.weed-stat::before,.lead-stat-big::before,.shortcut-card::before{display:none}}
 
       /* ══════════════════════════════════════════════
-         PEČEŤNÍ KURZOR — nahrazuje kurzor myši malou pečetí.
-         JS (nav.js) přidává třídu na <body> jen když se mu ji
-         podaří připojit — bez JS zůstává obyčejný kurzor.
+         KURZOR — klasický SYSTÉMOVÝ kurzor, jen v barvě webu.
+         Dřív se kurzor kreslil JavaScriptem (a skutečný se schovával), takže při
+         alt-tabu ze hry „seknul“ a zpožďoval se za myší. Systémový kurzor vykresluje
+         přímo operační systém — žádný JS, žádné zpoždění.
          ══════════════════════════════════════════════ */
-      body.has-seal-cursor,body.has-seal-cursor *{cursor:none!important}
-      body.has-seal-cursor input,body.has-seal-cursor textarea,body.has-seal-cursor [contenteditable]{cursor:text!important}
-      body.has-seal-cursor select{cursor:pointer!important}
-      .seal-cursor{position:fixed;top:0;left:0;width:20px;height:20px;margin:-10px 0 0 -10px;border:1.4px solid var(--brass-bright);border-radius:50%;pointer-events:none;z-index:9999;transition:width .18s ease,height .18s ease,margin .18s ease,border-color .18s ease;will-change:transform}
-      .seal-cursor::before{content:'';position:absolute;inset:34%;background:var(--brass-bright);border-radius:50%;transition:inset .18s ease,background .18s ease}
-      .seal-cursor.hover{width:32px;height:32px;margin:-16px 0 0 -16px;border-color:var(--oxblood-bright)}
-      .seal-cursor.hover::before{inset:22%;background:var(--oxblood-bright)}
-      @media(hover:none){.seal-cursor{display:none}}
+      :root{--cursor-arrow:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M4 2 L4 19.5 L8.6 15.4 L11.7 22.2 L14.4 21 L11.4 14.4 L17.6 14.2 Z' fill='%23B7C96B' stroke='%231F2A0E' stroke-width='1.4' stroke-linejoin='round'/></svg>") 4 2, auto;--cursor-link:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M4 2 L4 19.5 L8.6 15.4 L11.7 22.2 L14.4 21 L11.4 14.4 L17.6 14.2 Z' fill='%23E6F2A8' stroke='%231F2A0E' stroke-width='1.4' stroke-linejoin='round'/></svg>") 4 2, pointer}
+      body.light{--cursor-arrow:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M4 2 L4 19.5 L8.6 15.4 L11.7 22.2 L14.4 21 L11.4 14.4 L17.6 14.2 Z' fill='%23566A1E' stroke='%23FFFFFF' stroke-width='1.4' stroke-linejoin='round'/></svg>") 4 2, auto;--cursor-link:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M4 2 L4 19.5 L8.6 15.4 L11.7 22.2 L14.4 21 L11.4 14.4 L17.6 14.2 Z' fill='%233F5014' stroke='%23FFFFFF' stroke-width='1.4' stroke-linejoin='round'/></svg>") 4 2, pointer}
+      html,body{cursor:var(--cursor-arrow)}
+      a,button,[onclick],label,select,summary,[role=button],.sb-link,.gal-item,.timer-card,.badge-tile,.nav-card,input[type=checkbox],input[type=radio],input[type=file]{cursor:var(--cursor-link)!important}
+      input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),textarea,[contenteditable]{cursor:text!important}
+
+      /* ── VÝKON ──────────────────────────────────────────────────────────
+         • když okno ztratí focus (hraješ hru), zastaví se dekorativní animace
+         • „Lehký režim“ (Profil → Výkon) vypne animace, záře, stíny a blur úplně */
+      html.win-blur *,html.win-blur *::before,html.win-blur *::after{animation-play-state:paused!important}
+      html.lite *,html.lite *::before,html.lite *::after{animation:none!important;transition:none!important;box-shadow:none!important;text-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+      html.lite body::before,html.lite .dash-statement::after,html.lite .rk-hero::after{display:none!important}
+      html.lite svg *,html.lite img{filter:none!important}
 
       .reveal-pending{opacity:0;transform:translateY(14px)}
       .reveal-in{opacity:1;transform:translateY(0);transition:opacity 0.55s ease,transform 0.55s ease}
