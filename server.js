@@ -64,6 +64,56 @@ console.log(`[STORAGE] Trvalá data se ukládají do: ${DATA_DIR}${process.env.R
 const SESSIONS_DIR = path.join(DATA_DIR, 'sessions');
 if (!fs.existsSync(SESSIONS_DIR)) { try { fs.mkdirSync(SESSIONS_DIR, { recursive: true }); } catch (e) { console.error('[SESSIONS]', e.message); } }
 
+// ── ODSTRANĚNÍ ČLENŮ Z WEBU ──────────────────────────────────────────────────
+// Smazaný člen zmizí ze VŠECH seznamů a nemůže se přihlásit, ale záznamy (historie ve Sheets, statistiky)
+// zůstávají. Dělá se to „vrstvou“ nad db.js (vyřazení podle deleted-users.json), takže to nezávisí na tom,
+// zda db.js umí mazat. Člen jde kdykoli obnovit; když se sám znovu zaregistruje, jeho starý záznam se obnoví.
+const DELETED_USERS_FILE = path.join(DATA_DIR, 'deleted-users.json');
+let DELETED_CACHE = null;
+function loadDeleted() {
+  if (!DELETED_CACHE) { try { DELETED_CACHE = JSON.parse(fs.readFileSync(DELETED_USERS_FILE, 'utf8')) || {}; } catch { DELETED_CACHE = {}; } }
+  return DELETED_CACHE;
+}
+function saveDeleted(m) { DELETED_CACHE = m; try { writeJsonAtomic(DELETED_USERS_FILE, m); } catch (e) { console.error('[DELETED USERS]', e.message); } }
+function isDeletedUserId(id) { return !!loadDeleted()[String(id)]; }
+function isDeletedUser(row) {
+  if (!row || typeof row !== 'object') return false;
+  const m = loadDeleted(), keys = Object.keys(m);
+  if (!keys.length) return false;
+  if (row.id !== undefined) return !!m[String(row.id)];
+  if (row.ic_name) { const n = String(row.ic_name).toLowerCase(); return keys.some(k => String(m[k].icName || '').toLowerCase() === n); }
+  return false;
+}
+(function installDeletedUsersFilter() {
+  try {
+    const _prepare = db.prepare;
+    db.prepare = function (sql) {
+      const st = _prepare.call(db, sql);
+      const norm = String(sql).replace(/\s+/g, ' ').trim().toUpperCase();
+      if (!(norm.startsWith('SELECT') && norm.includes('FROM USERS'))) return st;
+      return new Proxy(st, {
+        get(target, prop) {
+          if (prop === 'get') return (...a) => { const r = target.get(...a); return isDeletedUser(r) ? undefined : r; };
+          if (prop === 'all') return (...a) => { const r = target.all(...a); return Array.isArray(r) ? r.filter(u => !isDeletedUser(u)) : r; };
+          const v = Reflect.get(target, prop, target);
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      });
+    };
+    if (typeof db.findByIcName === 'function') {
+      const _find = db.findByIcName;
+      db.findByIcName = function (...a) { const u = _find.apply(db, a); return isDeletedUser(u) ? null : u; };
+    }
+  } catch (e) { console.error('[DELETED USERS] vrstvu se nepodařilo nainstalovat:', e.message); }
+})();
+function softDeleteUser(u, by) {
+  const m = { ...loadDeleted() };
+  m[String(u.id)] = { id: u.id, icName: u.ic_name || '', discordId: u.discord_id || '', discordUsername: u.discord_username || '', deletedAt: new Date().toISOString(), deletedBy: by || '' };
+  saveDeleted(m);
+  try { const sc = { ...loadScopes() }; if (sc[String(u.id)]) { delete sc[String(u.id)]; saveScopes(sc); } } catch (e) {}
+  try { const dep = loadDepartmentsMap(); if (dep[String(u.id)]) { delete dep[String(u.id)]; saveDepartmentsMap(dep); } } catch (e) {}
+}
+
 // ── NEVYŘÍZENÉ AKCE MEMBERŮ — žlutý weed / vklady do kufru ──────────────────
 // db.js je jen jednoduchý JSON shim nad users.json (žádné reálné SQL), takže
 // tohle je vlastní malé JSON úložiště ve stejném stylu — ukládá se do
@@ -1613,7 +1663,16 @@ app.post('/register/complete', async (req, res) => {
   if (password.length < 6) return res.redirect('/register/complete?error=password_short');
   const hash = await bcrypt.hash(password, 10);
   try {
-    db.prepare('INSERT INTO users (discord_id, discord_username, ic_name, password_hash) VALUES (?, ?, ?, ?)').run(dUser.id, dUser.username, ic_name, hash);
+    // dřív odstraněný člen se vrátil na Discord → obnovit starý záznam místo vložení duplicity
+    const dm = { ...loadDeleted() };
+    const oldKey = Object.keys(dm).find(k => String(dm[k].discordId) === String(dUser.id));
+    if (oldKey) {
+      delete dm[oldKey]; saveDeleted(dm);
+      db.setPasswordHash(parseInt(oldKey), hash);
+      db.updateIcName(parseInt(oldKey), ic_name);
+    } else {
+      db.prepare('INSERT INTO users (discord_id, discord_username, ic_name, password_hash) VALUES (?, ?, ?, ?)').run(dUser.id, dUser.username, ic_name, hash);
+    }
     req.session.pendingDiscord = null;
     discord.notifyRegistrace(ic_name, dUser.username, dUser.id).catch(e => console.error('[REGISTRACE NOTIFY]', e.message));
     discord.notifyPersonalni('nastup', ic_name, `Discord: @${dUser.username}`).catch(() => {});
@@ -1837,6 +1896,61 @@ function requireFounderCouncil(req, res, next) {
   next();
 }
 
+// ── ADMIN: členové na webu vs. na Discordu + odstranění ──
+let MEMBER_STATUS_CACHE = { at: 0, key: '', data: null };
+app.get('/api/admin/members-status', requireAuth, requireFounderCouncil, async (req, res) => {
+  const users = db.prepare('SELECT * FROM users').all();
+  const key = users.map(u => u.id).join(',');
+  const now = Date.now();
+  const deleted = Object.values(loadDeleted()).sort((a, b) => (a.icName || '').localeCompare(b.icName || '', 'cs'));
+  if (req.query.refresh !== '1' && MEMBER_STATUS_CACHE.data && MEMBER_STATUS_CACHE.key === key && now - MEMBER_STATUS_CACHE.at < 3 * 60 * 1000) {
+    return res.json({ ok: true, members: MEMBER_STATUS_CACHE.data, deleted });
+  }
+  const out = []; let idx = 0;
+  const worker = async () => {
+    while (idx < users.length) {
+      const u = users[idx++]; let on = null;
+      try { on = (await discord.getMemberRoles(u.discord_id)) === null ? false : true; } catch (e) { on = null; }
+      out.push({ id: u.id, icName: u.ic_name, discordUsername: u.discord_username, level: u.access_level || 3, onDiscord: on, lastLogin: u.last_login_at || null, self: u.id === req.session.userId });
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  out.sort((a, b) => (a.onDiscord === false ? 0 : 1) - (b.onDiscord === false ? 0 : 1) || (a.icName || '').localeCompare(b.icName || '', 'cs'));
+  MEMBER_STATUS_CACHE = { at: now, key, data: out };
+  res.json({ ok: true, members: out, deleted });
+});
+app.post('/api/admin/members/:id/delete', requireAuth, requireFounderCouncil, (req, res) => {
+  const id = parseInt(req.params.id);
+  if (!Number.isInteger(id)) return res.json({ ok: false, error: 'Neplatné ID' });
+  if (id === req.session.userId) return res.json({ ok: false, error: 'Sám sebe odstranit nemůžeš' });
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  if (!u) return res.json({ ok: false, error: 'Člen nenalezen' });
+  softDeleteUser(u, req.session.icName);
+  MEMBER_STATUS_CACHE = { at: 0, key: '', data: null };
+  res.json({ ok: true });
+});
+app.post('/api/admin/members/delete-missing', requireAuth, requireFounderCouncil, async (req, res) => {
+  const ids = (Array.isArray(req.body.ids) ? req.body.ids : []).map(x => parseInt(x)).filter(Number.isInteger).slice(0, 200);
+  let removed = 0, skipped = 0;
+  for (const id of ids) {
+    if (id === req.session.userId) { skipped++; continue; }
+    const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    if (!u) { skipped++; continue; }
+    let gone = false;
+    try { gone = (await discord.getMemberRoles(u.discord_id)) === null; } catch (e) { gone = false; }   // před smazáním znovu ověřit na Discordu
+    if (gone) { softDeleteUser(u, req.session.icName); removed++; } else skipped++;
+  }
+  MEMBER_STATUS_CACHE = { at: 0, key: '', data: null };
+  res.json({ ok: true, removed, skipped });
+});
+app.post('/api/admin/members/:id/restore', requireAuth, requireFounderCouncil, (req, res) => {
+  const m = { ...loadDeleted() };
+  if (!m[String(req.params.id)]) return res.json({ ok: false, error: 'Záznam nenalezen' });
+  delete m[String(req.params.id)]; saveDeleted(m);
+  MEMBER_STATUS_CACHE = { at: 0, key: '', data: null };
+  res.json({ ok: true });
+});
+
 app.get('/api/admin/members', requireAuth, requireFounderCouncil, (req, res) => {
   const members = db.prepare('SELECT * FROM users').all()
     .map(u => ({ id: u.id, ic_name: u.ic_name, discord_username: u.discord_username, access_level: u.access_level || 3 }))
@@ -2009,6 +2123,24 @@ function renderProfil(req, user, aliases) {
           <div class="panel-list-label" style="font-family:var(--font-label);font-size:0.58rem;letter-spacing:0.2em;text-transform:uppercase;color:var(--brass);margin-bottom:0.8rem">Veřejné vozy (vidí je i Legál)</div>
           <div id="scope-cars"><div class="ledger-loading">Načítám vozy…</div></div>
         </div>
+        <div class="card" style="grid-column:1/-1">
+          <div class="card-header"><span class="card-title">Reserve Fund</span><span class="card-badge">Founder/Council</span></div>
+          <p style="font-size:0.84rem;color:var(--ivory-dim);margin-bottom:1rem;line-height:1.7">Když je Reserve Fund <strong>vypnutý</strong>, nikdo nic neplatí, nikomu se nepřipomíná splatnost a v pondělí se na Discord neposílá seznam dlužníků. Peníze už na jeho účtu zůstávají.</p>
+          <label style="display:flex;align-items:center;gap:0.6rem;font-family:var(--font-mono);font-size:0.82rem;color:var(--ivory);cursor:pointer;margin-bottom:0.9rem"><input type="checkbox" id="rf-enabled" style="width:auto"> Reserve Fund je zapnutý</label>
+          <div style="display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap"><span style="font-family:var(--font-mono);font-size:0.78rem;color:var(--ivory-dim)">Týdenní částka ($)</span><input type="number" id="rf-amount" min="1" max="100000" style="width:140px"><button class="modal-btn-cancel" style="padding:0.4rem 0.9rem" onclick="saveReserveAmount()">Uložit částku</button></div>
+        </div>
+
+        <div class="card" style="grid-column:1/-1">
+          <div class="card-header"><span class="card-title">Odstranění členů z webu</span><span class="card-badge">Founder/Council</span></div>
+          <p style="font-size:0.84rem;color:var(--ivory-dim);margin-bottom:1rem;line-height:1.7">Web si pamatuje každého, kdo se kdy zaregistroval, i když už není na Discordu. Tady vidíš, kdo na Discordu <strong>chybí</strong>, a můžeš ho odstranit. Odstraněný člen zmizí ze všech seznamů a nemůže se přihlásit; historie ve Sheets zůstává. Kdykoli ho můžeš obnovit a když se vrátí na Discord a znovu zaregistruje, jeho starý záznam se obnoví.</p>
+          <div style="display:flex;gap:0.6rem;flex-wrap:wrap;margin-bottom:1rem">
+            <button class="modal-btn-cancel" style="padding:0.4rem 0.9rem" onclick="loadMembersStatus(true)">Znovu zkontrolovat na Discordu</button>
+            <button class="modal-btn-cancel" id="mem-missing-btn" style="padding:0.4rem 0.9rem" onclick="deleteMissing()" disabled>Smazat všechny, kdo nejsou na Discordu</button>
+          </div>
+          <div id="mem-list"><div class="ledger-loading">Ověřuji členy na Discordu…</div></div>
+          <div id="mem-deleted"></div>
+        </div>
+
         <div class="card" style="grid-column:1/-1">
           <div class="card-header"><span class="card-title">Správa členů</span><span class="card-badge">Founder/Council</span></div>
           <p style="font-size:0.84rem;color:var(--ivory-dim);margin-bottom:1rem;line-height:1.7">Pokud se člen zamkne (zapomenuté heslo a nemůže / nechce použít Discord OAuth), můžeš mu tady vystavit nové dočasné heslo — pošle se mu přes Discord DM.</p>
@@ -2277,6 +2409,66 @@ function renderProfil(req, user, aliases) {
     }
     window.setScope=setScope; window.bulkScope=bulkScope; window.setCarPublic=setCarPublic; window.previewScope=previewScope;
     loadScopeAdmin();
+
+    async function loadReserveAdmin(){
+      try{
+        const res=await fetch('/api/reserve-fund/config',{cache:'no-store'}); const d=await res.json();
+        if(d.ok){ document.getElementById('rf-enabled').checked=!!d.enabled; document.getElementById('rf-amount').value=d.amount; }
+      }catch(e){}
+      document.getElementById('rf-enabled').addEventListener('change',async function(){
+        const enabled=this.checked;
+        const r=await fetch('/api/reserve-fund/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});
+        const d=await r.json();
+        if(d.ok) showToast(enabled?'Reserve Fund zapnut':'Reserve Fund vypnut'); else { showToast(d.error||'Chyba',true); this.checked=!enabled; }
+      });
+    }
+    async function saveReserveAmount(){
+      const amount=parseInt(document.getElementById('rf-amount').value);
+      const r=await fetch('/api/reserve-fund/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({amount})});
+      const d=await r.json(); if(d.ok) showToast('Částka uložena'); else showToast(d.error||'Chyba',true);
+    }
+    window.saveReserveAmount=saveReserveAmount;
+
+    let MEM_MISSING=[];
+    async function loadMembersStatus(force){
+      const box=document.getElementById('mem-list');
+      box.innerHTML='<div class="ledger-loading">Ověřuji členy na Discordu… (může to chvíli trvat)</div>';
+      try{
+        const res=await fetch('/api/admin/members-status'+(force?'?refresh=1':''),{cache:'no-store'}); const d=await res.json();
+        if(!d.ok){ box.innerHTML='<div style="color:var(--ivory-faint)">Nelze načíst</div>'; return; }
+        MEM_MISSING=d.members.filter(function(m){ return m.onDiscord===false && !m.self; });
+        const btn=document.getElementById('mem-missing-btn');
+        btn.textContent='Smazat všechny, kdo nejsou na Discordu ('+MEM_MISSING.length+')'; btn.disabled=!MEM_MISSING.length;
+        box.innerHTML=d.members.map(function(m){
+          const badge = m.onDiscord===true ? '<span style="color:#6FBF52">na Discordu</span>' : (m.onDiscord===false ? '<span style="color:var(--oxblood-bright);font-weight:600">NENÍ na Discordu</span>' : '<span style="color:var(--ivory-faint)">neověřeno</span>');
+          const del = m.self ? '<span style="color:var(--ivory-faint);font-size:0.72rem">(ty)</span>' : '<button class="modal-btn-cancel" style="padding:0.3rem 0.8rem;font-size:0.55rem" data-mid="'+m.id+'" data-mname="'+escHtml(m.icName||'')+'" onclick="deleteMember(this.dataset.mid,this.dataset.mname)">Smazat</button>';
+          return '<div class="manifest-row"><span class="mr-name">'+escHtml(m.icName||'—')+' <span style="color:var(--ivory-faint);font-size:0.7rem">@'+escHtml(m.discordUsername||'—')+'</span></span><span class="mr-dots"></span><span class="mr-val" style="display:flex;gap:0.8rem;align-items:center">'+badge+del+'</span></div>';
+        }).join('') || ledgerEmptyHTML('Žádní členové',true);
+        const dl=document.getElementById('mem-deleted');
+        dl.innerHTML = d.deleted.length ? '<div class="folio-rule tight"></div><div class="panel-list-label" style="font-family:var(--font-label);font-size:0.58rem;letter-spacing:0.2em;text-transform:uppercase;color:var(--brass);margin-bottom:0.8rem">Odstraněni (lze obnovit)</div>'+d.deleted.map(function(m){
+          return '<div class="manifest-row"><span class="mr-name">'+escHtml(m.icName||'—')+'</span><span class="mr-dots"></span><span class="mr-val"><button class="modal-btn-cancel" style="padding:0.3rem 0.8rem;font-size:0.55rem" data-mid="'+m.id+'" onclick="restoreMember(this.dataset.mid)">Obnovit</button></span></div>';
+        }).join('') : '';
+      }catch(e){ box.innerHTML='<div style="color:var(--ivory-faint)">Nelze načíst</div>'; }
+    }
+    async function deleteMember(id,name){
+      if(!confirm('Odstranit člena „'+name+'“ z webu? Zmizí ze seznamů a nebude se moci přihlásit (jde obnovit).')) return;
+      const r=await fetch('/api/admin/members/'+id+'/delete',{method:'POST'}); const d=await r.json();
+      if(d.ok){ showToast('Člen odstraněn'); loadMembersStatus(true); } else showToast(d.error||'Chyba',true);
+    }
+    async function deleteMissing(){
+      if(!MEM_MISSING.length) return;
+      if(!confirm('Odstranit z webu '+MEM_MISSING.length+' členů, kteří nejsou na Discordu?'+String.fromCharCode(10,10)+MEM_MISSING.map(function(m){return m.icName;}).join(', '))) return;
+      const r=await fetch('/api/admin/members/delete-missing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:MEM_MISSING.map(function(m){return m.id;})})});
+      const d=await r.json();
+      if(d.ok){ showToast('Odstraněno: '+d.removed+(d.skipped?' (přeskočeno '+d.skipped+')':'')); loadMembersStatus(true); } else showToast(d.error||'Chyba',true);
+    }
+    async function restoreMember(id){
+      const r=await fetch('/api/admin/members/'+id+'/restore',{method:'POST'}); const d=await r.json();
+      if(d.ok){ showToast('Člen obnoven'); loadMembersStatus(true); } else showToast(d.error||'Chyba',true);
+    }
+    window.loadMembersStatus=loadMembersStatus; window.deleteMember=deleteMember; window.deleteMissing=deleteMissing; window.restoreMember=restoreMember;
+    loadReserveAdmin();
+    loadMembersStatus(false);
     ` : ''}
   </script>
   </body></html>`;
@@ -2314,6 +2506,11 @@ async function refreshSessionRoles(req) {
 
 async function requireDiscordMember(req, res, next) {
   if (!req.session || !req.session.userId) return next();
+  if (isDeletedUserId(req.session.userId)) {
+    req.session.destroy(() => {});
+    if (req.path.startsWith('/api/')) return res.json({ ok: false, error: 'Tvůj účet byl odstraněn z webu' });
+    return res.redirect('/login?error=not_on_server');
+  }
 
   // Starší sessiony (vzniklé před zavedením kontroly) nemají uložené discordId, takže se jim hodnost
   // NIKDY neobnovovala a zůstala z dne přihlášení — doplníme ho z databáze.
@@ -3717,6 +3914,7 @@ app.get('/api/daily-brief', requireAuth, requireAccess('statistiky'), async (req
       if (neaktivni) lines.push(`Neaktivních členů (bez přihlášení 7+ dní): ${neaktivni} z ${users.length}.`);
     } catch (e) {}
     try {
+      if (!reserveFundEnabled()) throw new Error('rf off');
       const paid = new Set(loadReserveFund().filter(r => r.weekKey === getReserveWeekKey()).map(r => r.icName));
       const dluzi = db.prepare('SELECT * FROM users').all().filter(u => u.ic_name && !u.is_associate && !paid.has(u.ic_name)).length;
       if (dluzi) lines.push(`Reserve Fund tento týden ještě nezaplatilo ${dluzi} členů.`);
@@ -3797,7 +3995,7 @@ app.get('/api/evelyn/brief', requireAuth, async (req, res) => {
       } catch (e) {}
     }
 
-    if (page === 'home' && !req.session.isAssociate) {
+    if (page === 'home' && !req.session.isAssociate && reserveFundEnabled()) {
       try {
         const weekKey = getReserveWeekKey();
         const rfList = loadReserveFund();
@@ -4746,24 +4944,30 @@ const RESERVE_FUND_CONFIG_FILE = path.join(DATA_DIR, 'reserve-fund-config.json')
 const RESERVE_FUND_AMOUNT_DEFAULT = 5000;
 function loadReserveFundConfig() {
   try {
-    if (!fs.existsSync(RESERVE_FUND_CONFIG_FILE)) return { amount: RESERVE_FUND_AMOUNT_DEFAULT };
+    if (!fs.existsSync(RESERVE_FUND_CONFIG_FILE)) return { amount: RESERVE_FUND_AMOUNT_DEFAULT, enabled: true };
     const d = JSON.parse(fs.readFileSync(RESERVE_FUND_CONFIG_FILE, 'utf8'));
-    return { amount: Number.isFinite(d.amount) && d.amount > 0 ? d.amount : RESERVE_FUND_AMOUNT_DEFAULT };
-  } catch { return { amount: RESERVE_FUND_AMOUNT_DEFAULT }; }
+    return { amount: Number.isFinite(d.amount) && d.amount > 0 ? d.amount : RESERVE_FUND_AMOUNT_DEFAULT, enabled: d.enabled !== false };
+  } catch { return { amount: RESERVE_FUND_AMOUNT_DEFAULT, enabled: true }; }
 }
 function saveReserveFundConfig(cfg) { try { writeJsonAtomic(RESERVE_FUND_CONFIG_FILE, cfg); } catch (e) { console.error('[RESERVE FUND CONFIG]', e.message); } }
 function getReserveFundAmount() { return loadReserveFundConfig().amount; }
+function reserveFundEnabled() { return loadReserveFundConfig().enabled; }
 
 app.get('/api/reserve-fund/config', requireAuth, (req, res) => {
-  res.json({ ok: true, amount: getReserveFundAmount() });
+  res.json({ ok: true, amount: getReserveFundAmount(), enabled: reserveFundEnabled() });
 });
 app.put('/api/reserve-fund/config', requireAuth, requireAccess('audit'), (req, res) => {
   if (req.session.accessLevel !== 1) return res.status(403).json({ ok: false, error: 'Výši Reserve Fondu smí měnit jen Founder/Council' });
-  const amount = parseInt(req.body.amount);
-  if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) return res.json({ ok: false, error: 'Neplatná částka (1–100 000)' });
-  saveReserveFundConfig({ amount });
-  broadcastSSE('reserveFundConfigUpdate', { amount });
-  res.json({ ok: true, amount });
+  const cfg = loadReserveFundConfig();
+  if (req.body.amount !== undefined) {
+    const amount = parseInt(req.body.amount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) return res.json({ ok: false, error: 'Neplatná částka (1–100 000)' });
+    cfg.amount = amount;
+  }
+  if (req.body.enabled !== undefined) cfg.enabled = req.body.enabled === true || req.body.enabled === 'true';
+  saveReserveFundConfig(cfg);
+  broadcastSSE('reserveFundConfigUpdate', { amount: cfg.amount, enabled: cfg.enabled });
+  res.json({ ok: true, amount: cfg.amount, enabled: cfg.enabled });
 });
 
 // Vrátí datum (YYYY-MM-DD) nejbližší neděle TOHOTO týdne
@@ -4796,6 +5000,11 @@ function saveReserveFund(list) { try { writeJsonAtomic(RESERVE_FUND_FILE, list);
 
 app.get('/api/reserve-fund', requireAuth, async (req, res) => {
   const weekKey = getReserveWeekKey();
+  if (!reserveFundEnabled()) {
+    // Reserve Fund je vypnutý: nikdo nic neplatí, nikdo nemá dluh
+    const ucetOff = await sheets.getAccountingSummary(RESERVE_FUND_SHEET_NAME).catch(() => ({ usd: 0, pesos: 0 }));
+    return res.json({ ok: true, enabled: false, weekKey, amount: getReserveFundAmount(), exempt: true, paidByMe: true, members: [], paidCount: 0, totalCount: 0, ucetReserve: ucetOff });
+  }
   const list = loadReserveFund();
   const entriesThisWeek = list.filter(r => r.weekKey === weekKey);
   const paidSet = new Set(entriesThisWeek.map(r => r.icName));
@@ -4817,6 +5026,7 @@ app.get('/api/reserve-fund', requireAuth, async (req, res) => {
 });
 
 app.post('/api/reserve-fund/pay', requireAuth, async (req, res) => {
+  if (!reserveFundEnabled()) return res.json({ ok: false, error: 'Reserve Fund je momentálně vypnutý — nic se neplatí.' });
   const weekKey = getReserveWeekKey();
   const list = loadReserveFund();
   if (list.some(r => r.weekKey === weekKey && r.icName === req.session.icName)) {
@@ -4922,6 +5132,7 @@ function saveLastReserveAlertWeek(week) { try { writeJsonAtomic(RESERVE_FUND_ALE
 
 function checkReserveFundAfterWeekend() {
   try {
+    if (!reserveFundEnabled()) return;
     const now = new Date();
     if (now.getDay() === 0) return;
     const lastSundayKey = getReserveWeekKey(new Date(now.getTime() - 86400000));

@@ -1,7 +1,10 @@
-OPTIMALIZACE (kurzor + vykon) + PWA
+RESERVE FUND (vypnuti) + ODSTRANENI CLENU Z WEBU
 Nahraj na GitHub (zachovej cesty), pak Railway redeploy. Tenhle soubor nenahravej.
 
-ZMENENE: styles.js, nav.js, server.js, views/home.js, public/js/rodokmen.js
-NOVE:    public/sw.js  (nahraj JEN kdyz ve slozce public zadny sw.js nemas)
+ZMENENE: server.js  (vsechny ostatni soubory jsou beze zmeny oproti minule verzi)
 
-Lehky rezim: Profil -> karta "Vykon" (Automaticky / Zapnuty / Vypnuty).
+Kde to je: Profil -> zalozka Organizace (jen Founder/Council)
+  * karta "Reserve Fund"            - zapnout/vypnout + tydenni castka
+  * karta "Odstraneni clenu z webu" - kdo neni na Discordu, smazat jednoho / vsechny najednou, obnovit
+
+Smazani nemaze data ze Sheets ani z users.json; clen se jen vyradi ze vsech seznamu a nemuze se prihlasit.
