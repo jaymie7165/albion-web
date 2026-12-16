@@ -274,13 +274,13 @@ function applyScope(req, res, next) {
 }
 
 // Co smí vidět / volat Legál. Founder/Council (skutečná úroveň 1) bránou prochází vždy, aby šel Legál/Nelegál kdykoli změnit.
-const LEGAL_PAGES = new Set(['/', '/home', '/denik', '/garaz', '/nemovitosti', '/rodokmen', '/profil', '/logout', '/odvod']);
+const LEGAL_PAGES = new Set(['/', '/home', '/denik', '/garaz', '/nemovitosti', '/rodokmen', '/profil', '/logout', '/odvod', '/firma']);
 const LEGAL_PREFIX = ['/garage-uploads/', '/nemovitosti-uploads/', '/rodokmen-uploads/', '/card-uploads/', '/gallery-uploads/'];
 function legalAllowed(req) {
   const p = req.path, m = req.method;
   if (LEGAL_PAGES.has(p)) return true;
   if (LEGAL_PREFIX.some(x => p.startsWith(x))) return true;
-  if (p.startsWith('/api/notes') || p.startsWith('/api/reserve-fund')) return true;                                   // Deník
+  if (p.startsWith('/api/notes') || p.startsWith('/api/reserve-fund') || p === '/api/firma') return true;                                   // Deník
   if (p === '/api/events' || p === '/api/online-members' || p === '/api/search' || p === '/api/ic-names' || p === '/api/season' || p === '/api/evelyn/brief') return m === 'GET';
   if (p === '/api/garage' || p === '/api/nemovitosti' || p === '/api/rodokmen') return m === 'GET';
   if (p.startsWith('/api/me/')) return p !== '/api/me/history' && p !== '/api/me/export';
@@ -308,6 +308,7 @@ function renderLegalHome(req) {
   const { renderNav } = require('./nav');
   const tiles = [
     ['/odvod', 'Odvod', 'Týdenní příspěvek na rodinný účet.'],
+    ['/firma', 'Leopolds', 'Finance rodinné firmy.'],
     ['/denik', 'Deník', 'Tvůj osobní poznámkový blok.'],
     ['/garaz', 'Garáž', 'Veřejné vozy rodiny.'],
     ['/nemovitosti', 'Nemovitosti', 'Veřejné nemovitosti rodiny.'],
@@ -5070,6 +5071,42 @@ function loadReserveFund() {
   } catch { return []; }
 }
 function saveReserveFund(list) { try { writeJsonAtomic(RESERVE_FUND_FILE, list); } catch (e) { console.error('[RESERVE FUND]', e.message); } }
+
+// Finance firmy Leopolds (druhý web, jen pro čtení)
+app.get('/api/firma', requireAuth, async (req, res) => {
+  const { LEOPOLDS_URL, SHARED_KEY } = process.env;
+  if (!LEOPOLDS_URL || !SHARED_KEY) return res.json({ ok: false, error: 'Propojení ještě není nastavené' });
+  try {
+    const r = await fetch(LEOPOLDS_URL.replace(/\/+$/, '') + '/api/shared/finance', { headers: { 'x-shared-key': SHARED_KEY }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    res.set('Cache-Control', 'no-store').json(await r.json());
+  } catch (e) {
+    console.error('[FIRMA]', e.message);
+    res.json({ ok: false, error: 'Web Leopolds teď neodpovídá' });
+  }
+});
+app.get('/firma', requireAuth, (req, res) => {
+  const { baseStyles } = require('./styles');
+  const { renderNav } = require('./nav');
+  res.send(`<!DOCTYPE html><html lang="cs"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Leopolds</title>${baseStyles()}</head><body>
+  ${renderNav(req, 'firma')}
+  <main><h1 class="page-title">Leopolds</h1><p class="page-sub" id="stav">Načítám…</p>
+  <div class="card odvod-hero"><div class="odvod-sum" id="bilance">—</div><p>Bilance firmy: tržby a příjmy minus výdaje</p></div>
+  <div class="card"><div class="card-title">Tento měsíc</div><div id="mesic"></div></div>
+  <div class="card"><div class="card-title">Poslední pohyby</div><div id="pohyby"></div></div></main>
+  <script>(()=>{
+  const $=id=>document.getElementById(id), usd=n=>Number(n||0).toLocaleString('cs-CZ')+' $';
+  const row=(a,b)=>{const d=document.createElement('div');d.className='odvod-row ok';[a,b].forEach(t=>{const s=document.createElement('span');s.textContent=t;d.append(s);});return d;};
+  async function load(){
+    const d=await fetch('/api/firma',{cache:'no-store'}).then(r=>r.json()).catch(()=>({ok:false,error:'Nepodařilo se načíst data'}));
+    if(!d.ok){$('stav').textContent=d.error||'Data nejsou dostupná';return;}
+    $('stav').textContent='Aktuální k '+new Date().toLocaleTimeString('cs-CZ');
+    $('bilance').textContent=usd(d.balance);
+    $('mesic').replaceChildren(row('Tržby',usd(d.month.rev)),row('Ostatní příjmy',usd(d.month.inc)),row('Výdaje',usd(d.month.out)));
+    $('pohyby').replaceChildren(...d.moves.map(m=>row(m.date+' · '+(m.name||m.cat||''),(m.kind==='out'?'− ':'+ ')+usd(m.amount))));
+  }
+  load();setInterval(load,60000);})();</script></body></html>`);
+});
 
 app.get('/odvod', requireAuth, (req, res) => {
   const { baseStyles } = require('./styles');
