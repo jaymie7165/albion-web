@@ -118,6 +118,7 @@ function renderNav(req, active) {
     {
       id: 'finance', label: 'Finance',
       links: [
+        { id: 'firma', label: 'Leopolds', href: '/firma', icon: ICONS.sklad },
         { id: 'odvod', label: 'Odvod', href: '/odvod', icon: ICONS.sklad },
         can('blackbook') && { id: 'blackbook', label: 'Blackbook', href: '/blackbook', icon: ICONS.blackbook },
         can('profit-centrum') && { id: 'profit-centrum', label: 'Profit centrum', href: '/profit-centrum', icon: ICONS.profit },
@@ -165,7 +166,7 @@ function renderNav(req, active) {
   // ── PŘÍDĚL LEGÁL / NELEGÁL ──────────────────────────────────────────────
   const scope = (req.session && req.session.scope) || 'illegal';
   const isLegal = scope === 'legal';
-  const LEGAL_IDS = ['home', 'denik', 'garaz', 'nemovitosti', 'rodokmen', 'odvod'];
+  const LEGAL_IDS = ['home', 'denik', 'garaz', 'nemovitosti', 'rodokmen', 'odvod', 'firma'];
   if (isLegal) {
     GROUPS = GROUPS.map(g => Object.assign({}, g, { links: g.links.filter(l => LEGAL_IDS.includes(l.id)) })).filter(g => g.links.length);
   } else {
