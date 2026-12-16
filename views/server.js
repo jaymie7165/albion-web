@@ -14,7 +14,7 @@ const { ACHIEVEMENTS } = require('./achievements');
 
 const discord = require('./discord');
 const { requireAuth } = require('./middleware/auth');
-const { levelFromRoleIds, requireAccess, canAccess, isAssociateOnly, DEPARTMENTS, canManageCenik, canAccessSkladTab } = require('./roles');
+const { levelFromRoleIds, ROLE_ID_TO_KEY, describeRoles, requireAccess, canAccess, isAssociateOnly, DEPARTMENTS, canManageCenik, canAccessSkladTab } = require('./roles');
 
 const { CONFIG, WEED_PLANT, METH_RECIPE, CHEMKY_CENY } = require('./constants');
 const { makeStore } = require('./content-store');
@@ -44,6 +44,8 @@ const { renderAlbion } = require('./views/albion');
 const { renderSpisy } = require('./views/spis');
 const { renderBazar } = require('./views/bazar');
 const { renderMentoring } = require('./views/mentoring');
+const { renderRodokmen } = require('./views/rodokmen');
+const { renderWhiteboard } = require('./views/whiteboard');
 
 const app  = express();
 const PORT = process.env.PORT || process.env.WEB_PORT || 3000;
@@ -61,6 +63,56 @@ console.log(`[STORAGE] Trvalá data se ukládají do: ${DATA_DIR}${process.env.R
 
 const SESSIONS_DIR = path.join(DATA_DIR, 'sessions');
 if (!fs.existsSync(SESSIONS_DIR)) { try { fs.mkdirSync(SESSIONS_DIR, { recursive: true }); } catch (e) { console.error('[SESSIONS]', e.message); } }
+
+// ── ODSTRANĚNÍ ČLENŮ Z WEBU ──────────────────────────────────────────────────
+// Smazaný člen zmizí ze VŠECH seznamů a nemůže se přihlásit, ale záznamy (historie ve Sheets, statistiky)
+// zůstávají. Dělá se to „vrstvou“ nad db.js (vyřazení podle deleted-users.json), takže to nezávisí na tom,
+// zda db.js umí mazat. Člen jde kdykoli obnovit; když se sám znovu zaregistruje, jeho starý záznam se obnoví.
+const DELETED_USERS_FILE = path.join(DATA_DIR, 'deleted-users.json');
+let DELETED_CACHE = null;
+function loadDeleted() {
+  if (!DELETED_CACHE) { try { DELETED_CACHE = JSON.parse(fs.readFileSync(DELETED_USERS_FILE, 'utf8')) || {}; } catch { DELETED_CACHE = {}; } }
+  return DELETED_CACHE;
+}
+function saveDeleted(m) { DELETED_CACHE = m; try { writeJsonAtomic(DELETED_USERS_FILE, m); } catch (e) { console.error('[DELETED USERS]', e.message); } }
+function isDeletedUserId(id) { return !!loadDeleted()[String(id)]; }
+function isDeletedUser(row) {
+  if (!row || typeof row !== 'object') return false;
+  const m = loadDeleted(), keys = Object.keys(m);
+  if (!keys.length) return false;
+  if (row.id !== undefined) return !!m[String(row.id)];
+  if (row.ic_name) { const n = String(row.ic_name).toLowerCase(); return keys.some(k => String(m[k].icName || '').toLowerCase() === n); }
+  return false;
+}
+(function installDeletedUsersFilter() {
+  try {
+    const _prepare = db.prepare;
+    db.prepare = function (sql) {
+      const st = _prepare.call(db, sql);
+      const norm = String(sql).replace(/\s+/g, ' ').trim().toUpperCase();
+      if (!(norm.startsWith('SELECT') && norm.includes('FROM USERS'))) return st;
+      return new Proxy(st, {
+        get(target, prop) {
+          if (prop === 'get') return (...a) => { const r = target.get(...a); return isDeletedUser(r) ? undefined : r; };
+          if (prop === 'all') return (...a) => { const r = target.all(...a); return Array.isArray(r) ? r.filter(u => !isDeletedUser(u)) : r; };
+          const v = Reflect.get(target, prop, target);
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      });
+    };
+    if (typeof db.findByIcName === 'function') {
+      const _find = db.findByIcName;
+      db.findByIcName = function (...a) { const u = _find.apply(db, a); return isDeletedUser(u) ? null : u; };
+    }
+  } catch (e) { console.error('[DELETED USERS] vrstvu se nepodařilo nainstalovat:', e.message); }
+})();
+function softDeleteUser(u, by) {
+  const m = { ...loadDeleted() };
+  m[String(u.id)] = { id: u.id, icName: u.ic_name || '', discordId: u.discord_id || '', discordUsername: u.discord_username || '', deletedAt: new Date().toISOString(), deletedBy: by || '' };
+  saveDeleted(m);
+  try { const sc = { ...loadScopes() }; if (sc[String(u.id)]) { delete sc[String(u.id)]; saveScopes(sc); } } catch (e) {}
+  try { const dep = loadDepartmentsMap(); if (dep[String(u.id)]) { delete dep[String(u.id)]; saveDepartmentsMap(dep); } } catch (e) {}
+}
 
 // ── NEVYŘÍZENÉ AKCE MEMBERŮ — žlutý weed / vklady do kufru ──────────────────
 // db.js je jen jednoduchý JSON shim nad users.json (žádné reálné SQL), takže
@@ -102,6 +154,29 @@ app.use(session({
 
 app.use(requireDiscordMember);
 app.use(applyViewAs);
+app.use(applyScope);
+app.use(scopeGate);
+// Vzhled podle sekce: Caledonia (legal) / Obsidian (illegal)
+app.use((req, res, next) => {
+  const send = res.send.bind(res);
+  res.send = body => send(typeof body === 'string' && req.session?.userId
+    ? body.replace(/<body(?=[\s>])/, `<body data-scope="${req.session.scope === 'illegal' ? 'illegal' : 'legal'}"`) : body);
+  next();
+});
+// Volá se při každém požadavku, ať cenu dostanou i odrůdy přidané přes katalog
+const nastavCenyWeedu = () => CONFIG.weedOdrudy.forEach(o => { CONFIG.weedCeny[o] = { vyroba: 100, ...CONFIG.weedCeny[o], prodej: 150 }; });
+app.use((req, res, next) => { nastavCenyWeedu(); next(); });
+METH_RECIPE.yieldPerBatch = 32;
+const PEVNE_CENY = [['Extáze — sáček', '800$'], ['Metamfetamin — sáček', '1200$']];
+function sPevnymiCenami(cenik) {
+  const c = JSON.parse(JSON.stringify(cenik));
+  const sekce = (c.categories || []).find(x => x.id === 'vyroba');
+  if (sekce) PEVNE_CENY.forEach(([label, cena]) => {
+    const r = sekce.rows.find(x => x.label === label);
+    if (r) r.cena = cena; else sekce.rows.push({ label, cena });
+  });
+  return c;
+}
 
 const kodexStore = makeStore(DATA_DIR, 'content-kodex.json', []);
 const loreStore  = makeStore(DATA_DIR, 'content-lore.json', []);
@@ -119,6 +194,7 @@ app.post('/api/content/:key', requireAuth, requireAccess('audit'), (req, res) =>
   const stores = { kodex: kodexStore, lore: loreStore, hierarchy: hierStore, informace: informaceStore };
   const store = stores[req.params.key];
   if (!store) return res.status(404).json({ ok: false });
+  if (!Array.isArray(req.body.data)) return res.json({ ok: false, error: 'Neplatná data (očekává se seznam)' });
   store.save(req.body.data);
   res.json({ ok: true });
 });
@@ -168,6 +244,135 @@ app.post('/api/admin/departments', requireAuth, requireFounderCouncil, (req, res
   if (department) map[String(userId)] = department; else delete map[String(userId)];
   saveDepartmentsMap(map);
   res.json({ ok: true });
+});
+
+// ══════════════════════════════════════════════════════════════════════
+// PŘÍDĚL „LEGÁL / NELEGÁL“ (ručně na webu, Founder/Council)
+// ══════════════════════════════════════════════════════════════════════
+// Legál vidí jen: Deník, VEŘEJNÉ nemovitosti, VEŘEJNÉ vozy, Rodokmen (+ svůj Profil) a web má olivový vzhled „Caledonia“.
+// Nelegál vidí celý web podle své hodnosti, má obsidiánový vzhled „Obsidian“ a záložku Whiteboard.
+// Nepřiřazení: Founder/Council = Nelegál (aby se nikdy nezamkli), ostatní = DEFAULT_SCOPE (výchozí „legal“,
+// jde změnit proměnnou prostředí DEFAULT_SCOPE=illegal).
+const SCOPES_FILE = path.join(DATA_DIR, 'scopes.json');
+let SCOPES_CACHE = null;
+function loadScopes() {
+  if (SCOPES_CACHE) return SCOPES_CACHE;
+  try { SCOPES_CACHE = JSON.parse(fs.readFileSync(SCOPES_FILE, 'utf8')) || {}; } catch { SCOPES_CACHE = {}; }
+  return SCOPES_CACHE;
+}
+function saveScopes(map) { SCOPES_CACHE = map; try { writeJsonAtomic(SCOPES_FILE, map); } catch (e) { console.error('[SCOPES]', e.message); } }
+const DEFAULT_SCOPE = (process.env.DEFAULT_SCOPE || 'legal') === 'illegal' ? 'illegal' : 'legal';
+function explicitScope(userId) { const v = loadScopes()[String(userId)]; return v === 'legal' || v === 'illegal' ? v : null; }
+function scopeFor(userId, realLevel) { return explicitScope(userId) || (realLevel === 1 ? 'illegal' : DEFAULT_SCOPE); }
+
+function applyScope(req, res, next) {
+  if (req.session && req.session.userId) {
+    const real = req.session.realAccessLevel ?? req.session.accessLevel ?? 3;
+    req.session.scope = (real === 1 && req.session.viewAsScope) ? req.session.viewAsScope : scopeFor(req.session.userId, real);
+  }
+  next();
+}
+
+// Co smí vidět / volat Legál. Founder/Council (skutečná úroveň 1) bránou prochází vždy, aby šel Legál/Nelegál kdykoli změnit.
+const LEGAL_PAGES = new Set(['/', '/home', '/denik', '/garaz', '/nemovitosti', '/rodokmen', '/profil', '/logout', '/odvod']);
+const LEGAL_PREFIX = ['/garage-uploads/', '/nemovitosti-uploads/', '/rodokmen-uploads/', '/card-uploads/', '/gallery-uploads/'];
+function legalAllowed(req) {
+  const p = req.path, m = req.method;
+  if (LEGAL_PAGES.has(p)) return true;
+  if (LEGAL_PREFIX.some(x => p.startsWith(x))) return true;
+  if (p.startsWith('/api/notes') || p.startsWith('/api/reserve-fund')) return true;                                   // Deník
+  if (p === '/api/events' || p === '/api/online-members' || p === '/api/search' || p === '/api/ic-names' || p === '/api/season' || p === '/api/evelyn/brief') return m === 'GET';
+  if (p === '/api/garage' || p === '/api/nemovitosti' || p === '/api/rodokmen') return m === 'GET';
+  if (p.startsWith('/api/me/')) return p !== '/api/me/history' && p !== '/api/me/export';
+  if (p === '/api/health') return true;
+  if (m === 'POST' && (p === '/api/view-as' || p === '/api/admin/view-as-scope')) return true;   // aby šel náhled Legál ukončit
+  return false;
+}
+function scopeGate(req, res, next) {
+  if (!req.session || !req.session.userId) return next();
+  if ((req.session.realAccessLevel ?? req.session.accessLevel ?? 3) === 1 && req.session.viewAsScope !== 'legal') return next();
+  if (req.session.scope !== 'legal') return next();
+  if (legalAllowed(req)) return next();
+  if (req.path.startsWith('/api/')) return res.status(403).json({ ok: false, error: 'Tuto sekci nemáš k dispozici' });
+  return res.redirect('/home');
+}
+function requireWhiteboard(req, res, next) {
+  const real = req.session.realAccessLevel ?? req.session.accessLevel ?? 3;
+  if (real === 1 || req.session.scope === 'illegal') return next();
+  if (req.path.startsWith('/api/')) return res.status(403).json({ ok: false, error: 'Whiteboard je jen pro Nelegál' });
+  return res.redirect('/home');
+}
+
+function renderLegalHome(req) {
+  const { baseStyles } = require('./styles');
+  const { renderNav } = require('./nav');
+  const tiles = [
+    ['/odvod', 'Odvod', 'Týdenní příspěvek na rodinný účet.'],
+    ['/denik', 'Deník', 'Tvůj osobní poznámkový blok.'],
+    ['/garaz', 'Garáž', 'Veřejné vozy rodiny.'],
+    ['/nemovitosti', 'Nemovitosti', 'Veřejné nemovitosti rodiny.'],
+    ['/rodokmen', 'Rodokmen', 'Rodina Sinclair &amp; Vass — kdo je kdo.'],
+  ];
+  return `<!DOCTYPE html><html lang="cs"><head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Caledonia — Domů</title>
+  ${baseStyles()}
+  </head><body>
+  ${renderNav(req, 'home')}
+  <main>
+    <div class="salon-hero"><div>Caledonia · VassClair</div>
+      <h1>Vítejte zpět, ${escapeHtml((req.session.icName || '').split(' ')[0] || 'člene')}.</h1>
+      <p>„Rodina drží pohromadě, i když svět padá.“</p></div>
+    ${require('./styles').rodinnyPrehled(tiles)}
+  </main>
+  </body></html>`;
+}
+
+// ── Admin: příděl Legál/Nelegál + veřejné vozy ──
+app.get('/api/admin/scopes', requireAuth, requireFounderCouncil, (req, res) => {
+  const users = db.prepare('SELECT * FROM users').all();
+  const members = users.map(u => ({ id: u.id, icName: u.ic_name, level: u.access_level || 3, scope: scopeFor(u.id, u.access_level || 3), assigned: !!explicitScope(u.id) }))
+    .sort((a, b) => (a.icName || '').localeCompare(b.icName || '', 'cs'));
+  const cars = loadGarage().map(c => ({ id: c.id, spz: c.spz, nazev: c.nazev, verejne: !!c.verejne }));
+  res.json({ ok: true, members, cars, defaultScope: DEFAULT_SCOPE, viewAsScope: req.session.viewAsScope || null });
+});
+app.post('/api/admin/scopes', requireAuth, requireFounderCouncil, (req, res) => {
+  const userId = parseInt(req.body.userId);
+  const scope = (req.body.scope || '').toString();
+  if (!Number.isInteger(userId) || !db.prepare('SELECT * FROM users WHERE id = ?').get(userId)) return res.json({ ok: false, error: 'Člen nenalezen' });
+  const map = { ...loadScopes() };
+  if (scope === 'legal' || scope === 'illegal') map[String(userId)] = scope;
+  else if (scope === '') delete map[String(userId)];
+  else return res.json({ ok: false, error: 'Neplatný příděl' });
+  saveScopes(map);
+  res.json({ ok: true });
+});
+app.post('/api/admin/scopes-bulk', requireAuth, requireFounderCouncil, (req, res) => {
+  const scope = (req.body.scope || '').toString();
+  if (scope !== 'legal' && scope !== 'illegal') return res.json({ ok: false, error: 'Neplatný příděl' });
+  const onlyUnassigned = req.body.onlyUnassigned !== false;
+  const map = { ...loadScopes() };
+  let n = 0;
+  db.prepare('SELECT * FROM users').all().forEach(u => {
+    if (onlyUnassigned && map[String(u.id)]) return;
+    if ((u.access_level || 3) === 1) return; // vedení nechat být
+    map[String(u.id)] = scope; n++;
+  });
+  saveScopes(map);
+  res.json({ ok: true, changed: n });
+});
+app.post('/api/admin/garage-public', requireAuth, requireFounderCouncil, (req, res) => {
+  const cars = loadGarage();
+  const car = cars.find(c => c.id === (req.body.id || '').toString());
+  if (!car) return res.json({ ok: false, error: 'Vůz nenalezen' });
+  car.verejne = !!req.body.verejne;
+  saveGarage(cars);
+  res.json({ ok: true });
+});
+app.post('/api/admin/view-as-scope', requireAuth, requireFounderCouncil, (req, res) => {
+  const v = (req.body.scope || '').toString();
+  req.session.viewAsScope = (v === 'legal' || v === 'illegal') ? v : null;
+  res.json({ ok: true, viewAsScope: req.session.viewAsScope });
 });
 
 // ══════════════════════════════════════════════════════════════════════
@@ -338,9 +543,20 @@ app.delete('/api/spis/:id', requireAuth, requireAccess('spis'), (req, res) => {
 
 // ── VZTAHY MEZI ČLENY ──
 const RELATIONSHIPS_FILE = path.join(DATA_DIR, 'relationships.json');
-function loadRelationships() { try { return JSON.parse(fs.readFileSync(RELATIONSHIPS_FILE, 'utf8')) || []; } catch { return []; } }
+function loadRelationships() {
+  try {
+    const list = JSON.parse(fs.readFileSync(RELATIONSHIPS_FILE, 'utf8')) || [];
+    // Starší záznamy bez ID nešly smazat (DELETE /api/vztahy/undefined) — doplníme je.
+    let changed = false;
+    list.forEach((v, i) => { if (!v.id) { v.id = `vz_legacy_${i}_${Math.floor(Math.random()*1e6)}`; changed = true; } });
+    if (changed) { try { writeJsonAtomic(RELATIONSHIPS_FILE, list); } catch (e) {} }
+    return list;
+  } catch { return []; }
+}
 function saveRelationships(r) { try { writeJsonAtomic(RELATIONSHIPS_FILE, r); } catch (e) { console.error('[VZTAHY]', e.message); } }
-const VZTAH_TYPY = ['mentor', 'rodina', 'spojenec', 'rival'];
+// rodic = "A je rodič B" (směrový), partner/sourozenec/rodina = bez směru, mentor = A mentoruje B
+// stryc = "A je strýc/teta B", kmotr = "A je kmotr B", znamy = rodinný známý
+const VZTAH_TYPY = ['mentor', 'rodina', 'spojenec', 'rival', 'rodic', 'partner', 'sourozenec', 'stryc', 'kmotr', 'znamy'];
 
 app.get('/api/vztahy', requireAuth, (req, res) => res.json({ ok: true, vztahy: loadRelationships() }));
 app.post('/api/vztahy', requireAuth, requireAccess('spis'), (req, res) => {
@@ -635,6 +851,353 @@ app.delete('/api/mentoring/:id', requireAuth, requireMentoringManage, (req, res)
   res.json({ ok: true });
 });
 
+// ══════════════════════════════════════════════════════════════════════
+// RODOKMEN — osoby (jméno, datum narození, lore, fotka) + vazby mezi nimi
+// ══════════════════════════════════════════════════════════════════════
+// Samostatné úložiště (rodokmen.json v trvalém Volume). Osoby mají vlastní ID,
+// vazby se odkazují na ID osob (ne na jména), takže přejmenování nic nerozbije.
+// Při úplně prvním načtení se rodinné vazby převezmou ze starých "Vztahů mezi
+// členy" (relationships.json), aby se nic z dosavadní práce neztratilo.
+// Čtení vidí každý přihlášený, úpravy jen Founder/Council.
+const RODOKMEN_FILE = path.join(DATA_DIR, 'rodokmen.json');
+const RODOKMEN_UPLOADS_DIR = path.join(DATA_DIR, 'rodokmen-uploads');
+if (!fs.existsSync(RODOKMEN_UPLOADS_DIR)) { try { fs.mkdirSync(RODOKMEN_UPLOADS_DIR, { recursive: true }); } catch (e) { console.error('[RODOKMEN]', e.message); } }
+const RODOKMEN_TYPY = ['rodic', 'partner', 'sourozenec', 'stryc', 'kmotr', 'znamy'];
+
+function rodokmenId(prefix) { return `${prefix}_${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`; }
+function seedRodokmenFromVztahy() {
+  const persons = [], relations = [], byName = {};
+  const person = (name) => {
+    const k = (name || '').toString().trim().toLowerCase();
+    if (!k) return null;
+    if (!byName[k]) {
+      byName[k] = { id: rodokmenId('os'), jmeno: name.toString().trim(), titul: '', pohlavi: '', narozeni: '', umrti: '', lore: '', foto: null, clen: '', createdAt: Date.now() };
+      persons.push(byName[k]);
+    }
+    return byName[k];
+  };
+  try {
+    loadRelationships().filter(v => RODOKMEN_TYPY.includes(v.typ)).forEach(v => {
+      const a = person(v.a), b = person(v.b);
+      if (a && b && a.id !== b.id) relations.push({ id: rodokmenId('vz'), a: a.id, b: b.id, typ: v.typ });
+    });
+  } catch (e) { console.error('[RODOKMEN SEED]', e.message); }
+  return { persons, relations, events: [] };
+}
+function loadRodokmen() {
+  try {
+    if (!fs.existsSync(RODOKMEN_FILE)) { const seed = seedRodokmenFromVztahy(); writeJsonAtomic(RODOKMEN_FILE, seed); return seed; }
+    const d = JSON.parse(fs.readFileSync(RODOKMEN_FILE, 'utf8')) || {};
+    return { persons: Array.isArray(d.persons) ? d.persons : [], relations: Array.isArray(d.relations) ? d.relations : [], events: Array.isArray(d.events) ? d.events : [] };
+  } catch { return { persons: [], relations: [] }; }
+}
+function saveRodokmen(d) { try { writeJsonAtomic(RODOKMEN_FILE, d); } catch (e) { console.error('[RODOKMEN]', e.message); } }
+function requireRodokmenEdit(req, res, next) {
+  if (req.session.accessLevel !== 1) return res.status(403).json({ ok: false, error: 'Rodokmen smí upravovat jen Founder/Council' });
+  next();
+}
+function optText(v, max) { const t = (v == null ? '' : v).toString().trim(); return t.length <= max ? t : null; }
+function optDate(v) { const t = (v == null ? '' : v).toString().trim(); if (!t) return ''; return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : null; }
+
+// ── Významné události rodiny (svatba, narození, rozchod…) ──
+function readRodokmenEvent(body, d) {
+  const nazev = sanitizeText(body.nazev, 100);
+  if (!nazev) return { error: 'Vyplň název události (max 100 znaků)' };
+  const datum = optDate(body.datum);
+  if (!datum) return { error: 'Vyplň platné datum události' };
+  const popis = optText(body.popis, 600);
+  if (popis === null) return { error: 'Popis je příliš dlouhý (max 600 znaků)' };
+  const osoby = (Array.isArray(body.osoby) ? body.osoby : []).map(x => x.toString()).filter(id => d.persons.some(p => p.id === id)).slice(0, 12);
+  return { value: { nazev, datum, popis, osoby } };
+}
+app.post('/api/rodokmen/udalosti', requireAuth, requireRodokmenEdit, (req, res) => {
+  const d = loadRodokmen();
+  const r = readRodokmenEvent(req.body, d);
+  if (r.error) return res.json({ ok: false, error: r.error });
+  const ev = { id: rodokmenId('ud'), ...r.value, createdBy: req.session.icName, createdAt: Date.now() };
+  d.events.push(ev); saveRodokmen(d);
+  res.json({ ok: true, event: ev });
+});
+app.put('/api/rodokmen/udalosti/:id', requireAuth, requireRodokmenEdit, (req, res) => {
+  const d = loadRodokmen();
+  const ev = d.events.find(e => e.id === req.params.id);
+  if (!ev) return res.json({ ok: false, error: 'Událost nenalezena' });
+  const r = readRodokmenEvent(req.body, d);
+  if (r.error) return res.json({ ok: false, error: r.error });
+  Object.assign(ev, r.value); saveRodokmen(d);
+  res.json({ ok: true, event: ev });
+});
+app.delete('/api/rodokmen/udalosti/:id', requireAuth, requireRodokmenEdit, (req, res) => {
+  const d = loadRodokmen();
+  const before = d.events.length;
+  d.events = d.events.filter(e => e.id !== req.params.id);
+  if (d.events.length === before) return res.json({ ok: false, error: 'Událost nenalezena' });
+  saveRodokmen(d);
+  res.json({ ok: true });
+});
+
+// ── Export rodokmenu na Discord (obrázek vyrenderovaný v prohlížeči) ──
+// Posílá se přímo přes Discord API (bot token), kanál CHANNEL_RODOKMEN, jinak CHANNEL_FOTOALBUM.
+// Smí Senior Member a výš. Zmínky (@everyone, role) jsou v odeslané zprávě vypnuté.
+app.post('/api/rodokmen/export-discord', requireAuth, async (req, res) => {
+  if ((req.session.accessLevel || 3) > 2) return res.status(403).json({ ok: false, error: 'Odeslat rodokmen na Discord smí Senior Member a výš' });
+  const channel = process.env.CHANNEL_RODOKMEN || process.env.CHANNEL_FOTOALBUM;
+  if (!channel || !process.env.DISCORD_TOKEN) return res.json({ ok: false, error: 'Chybí nastavení Discordu (CHANNEL_RODOKMEN nebo CHANNEL_FOTOALBUM a DISCORD_TOKEN na Railway).' });
+  if (typeof FormData === 'undefined' || typeof Blob === 'undefined') return res.json({ ok: false, error: 'Server nemá FormData (potřeba Node 18+).' });
+  const m = (req.body.image || '').toString().match(/^data:image\/(png|jpe?g);base64,(.+)$/);
+  if (!m) return res.json({ ok: false, error: 'Neplatný obrázek' });
+  const ext = m[1] === 'png' ? 'png' : 'jpg';
+  const buffer = Buffer.from(m[2], 'base64');
+  if (buffer.length > 7.8 * 1024 * 1024) return res.json({ ok: false, error: 'Obrázek je pro Discord příliš velký (max ~8 MB) — zvol nižší rozlišení nebo menší pohled.' });
+  const note = optText(req.body.caption, 300) || '';
+  const content = `🌳 **Rodokmen Caledonie** — odeslal/a ${req.session.icName}${note ? '\n' + note : ''}`;
+  try {
+    const form = new FormData();
+    form.append('payload_json', JSON.stringify({ content, allowed_mentions: { parse: [] } }));
+    form.append('files[0]', new Blob([buffer], { type: ext === 'png' ? 'image/png' : 'image/jpeg' }), `rodokmen-caledonia.${ext}`);
+    const r = await fetch(`https://discord.com/api/v10/channels/${channel}/messages`, { method: 'POST', headers: { Authorization: `Bot ${process.env.DISCORD_TOKEN}` }, body: form });
+    if (!r.ok) {
+      const t = await r.text().catch(() => '');
+      console.error('[RODOKMEN DISCORD]', r.status, t.slice(0, 300));
+      return res.json({ ok: false, error: `Discord odmítl odeslání (${r.status}). Zkontroluj, že bot v kanálu smí psát a posílat soubory.` });
+    }
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('[RODOKMEN DISCORD]', e.message);
+    res.json({ ok: false, error: 'Odeslání na Discord se nepovedlo.' });
+  }
+});
+
+
+app.get('/rodokmen-uploads/:filename', (req, res) => {
+  const safeName = path.basename(req.params.filename);
+  res.sendFile(path.join(RODOKMEN_UPLOADS_DIR, safeName), (err) => { if (err) res.status(404).end(); });
+});
+
+function saveRodokmenImage(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== 'string') return null;
+  const match = dataUrl.match(/^data:image\/(png|jpe?g|webp|gif);base64,(.+)$/);
+  if (!match) return null;
+  const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length > 6 * 1024 * 1024) return null;
+  const filename = `rod_${Date.now()}_${Math.floor(Math.random() * 1e6)}.${ext}`;
+  try { fs.writeFileSync(path.join(RODOKMEN_UPLOADS_DIR, filename), buffer); return `/rodokmen-uploads/${filename}`; }
+  catch (e) { console.error('[RODOKMEN IMG]', e.message); return null; }
+}
+function deleteRodokmenImage(p) {
+  if (p && typeof p === 'string' && p.startsWith('/rodokmen-uploads/')) fs.unlink(path.join(RODOKMEN_UPLOADS_DIR, path.basename(p)), () => {});
+}
+
+app.get('/api/rodokmen', requireAuth, (req, res) => {
+  const d = loadRodokmen();
+  res.json({ ok: true, persons: d.persons, relations: d.relations, events: d.events, canEdit: req.session.accessLevel === 1 });
+});
+
+function readRodokmenPerson(body) {
+  const jmeno = sanitizeText(body.jmeno, 80);
+  if (!jmeno) return { error: 'Vyplň jméno (max 80 znaků)' };
+  const titul = optText(body.titul, 60), clen = optText(body.clen, 80), lore = optText(body.lore, 2500);
+  const narozeni = optDate(body.narozeni), umrti = optDate(body.umrti);
+  const pohlavi = ['m', 'z'].includes(body.pohlavi) ? body.pohlavi : '';
+  if (titul === null) return { error: 'Titul / role je příliš dlouhá (max 60 znaků)' };
+  if (clen === null) return { error: 'Propojené jméno je příliš dlouhé' };
+  if (lore === null) return { error: 'Představení je příliš dlouhé (max 2500 znaků)' };
+  if (narozeni === null || umrti === null) return { error: 'Neplatné datum' };
+  const ls = body.ls === true || body.ls === 'true' || body.ls === 1;
+  return { value: { jmeno, titul, pohlavi, narozeni, umrti, lore, clen, ls } };
+}
+
+app.post('/api/rodokmen/osoby', requireAuth, requireRodokmenEdit, (req, res) => {
+  const r = readRodokmenPerson(req.body);
+  if (r.error) return res.json({ ok: false, error: r.error });
+  const d = loadRodokmen();
+  const person = { id: rodokmenId('os'), ...r.value, foto: req.body.foto ? saveRodokmenImage(req.body.foto) : null, createdAt: Date.now(), createdBy: req.session.icName };
+  d.persons.push(person);
+  saveRodokmen(d);
+  res.json({ ok: true, person });
+});
+
+app.put('/api/rodokmen/osoby/:id', requireAuth, requireRodokmenEdit, (req, res) => {
+  const d = loadRodokmen();
+  const person = d.persons.find(p => p.id === req.params.id);
+  if (!person) return res.json({ ok: false, error: 'Osoba nenalezena' });
+  const r = readRodokmenPerson(req.body);
+  if (r.error) return res.json({ ok: false, error: r.error });
+  Object.assign(person, r.value);
+  if (req.body.foto === '') { deleteRodokmenImage(person.foto); person.foto = null; }
+  else if (req.body.foto) {
+    const np = saveRodokmenImage(req.body.foto);
+    if (np) { deleteRodokmenImage(person.foto); person.foto = np; }
+  }
+  person.updatedAt = Date.now(); person.updatedBy = req.session.icName;
+  saveRodokmen(d);
+  res.json({ ok: true, person });
+});
+
+app.delete('/api/rodokmen/osoby/:id', requireAuth, requireRodokmenEdit, (req, res) => {
+  const d = loadRodokmen();
+  const person = d.persons.find(p => p.id === req.params.id);
+  if (!person) return res.json({ ok: false, error: 'Osoba nenalezena' });
+  deleteRodokmenImage(person.foto);
+  d.persons = d.persons.filter(p => p.id !== person.id);
+  d.relations = d.relations.filter(v => v.a !== person.id && v.b !== person.id);
+  d.events.forEach(e => { e.osoby = (e.osoby || []).filter(id => id !== person.id); });
+  saveRodokmen(d);
+  res.json({ ok: true });
+});
+
+app.post('/api/rodokmen/vazby', requireAuth, requireRodokmenEdit, (req, res) => {
+  const d = loadRodokmen();
+  const a = (req.body.a || '').toString(), b = (req.body.b || '').toString(), typ = (req.body.typ || '').toString();
+  if (!RODOKMEN_TYPY.includes(typ)) return res.json({ ok: false, error: 'Neplatný typ vazby' });
+  if (a === b) return res.json({ ok: false, error: 'Osoby musí být různé' });
+  if (!d.persons.some(p => p.id === a) || !d.persons.some(p => p.id === b)) return res.json({ ok: false, error: 'Osoba nenalezena' });
+  const symetric = typ === 'partner' || typ === 'sourozenec' || typ === 'znamy';
+  if (d.relations.some(v => v.typ === typ && ((v.a === a && v.b === b) || (symetric && v.a === b && v.b === a)))) {
+    return res.json({ ok: true, duplicate: true });
+  }
+  if (typ === 'rodic') {
+    // rodič nesmí být potomkem svého dítěte (zacyklení stromu)
+    const seen = new Set(); const stack = [a];
+    while (stack.length) {
+      const cur = stack.pop();
+      if (cur === b) return res.json({ ok: false, error: 'Tahle vazba by vytvořila smyčku (rodič by byl svým vlastním potomkem)' });
+      d.relations.filter(v => v.typ === 'rodic' && v.b === cur).forEach(v => { if (!seen.has(v.a)) { seen.add(v.a); stack.push(v.a); } });
+    }
+  }
+  const rel = { id: rodokmenId('vz'), a, b, typ, createdBy: req.session.icName, createdAt: Date.now() };
+  d.relations.push(rel);
+  saveRodokmen(d);
+  res.json({ ok: true, relation: rel });
+});
+
+app.delete('/api/rodokmen/vazby/:id', requireAuth, requireRodokmenEdit, (req, res) => {
+  const d = loadRodokmen();
+  const before = d.relations.length;
+  d.relations = d.relations.filter(v => v.id !== req.params.id);
+  if (d.relations.length === before) return res.json({ ok: false, error: 'Vazba nenalezena' });
+  saveRodokmen(d);
+  res.json({ ok: true });
+});
+
+// ══════════════════════════════════════════════════════════════════════
+// WHITEBOARD — interaktivní bílá tabule pro plánování akcí (jen Nelegál)
+// ══════════════════════════════════════════════════════════════════════
+// Index tabulí je ve whiteboards.json, objekty každé tabule v samostatném wb-<id>.json (ve Volume).
+// Klient posílá jen změněné objekty; server je slučuje podle časové značky `u` (novější vyhrává),
+// smazané objekty drží jako „náhrobky“ {del:true}. Každý objekt má `v` = verze tabule při posledním zápisu,
+// takže ostatní klienti si přes /changes?since=… stáhnou jen to, co se změnilo (polling, žádné SSE).
+const WB_INDEX_FILE = path.join(DATA_DIR, 'whiteboards.json');
+const WB_UPLOADS_DIR = path.join(DATA_DIR, 'whiteboard-uploads');
+if (!fs.existsSync(WB_UPLOADS_DIR)) { try { fs.mkdirSync(WB_UPLOADS_DIR, { recursive: true }); } catch (e) { console.error('[WHITEBOARD]', e.message); } }
+const WB_MAX_OBJECTS = 6000;
+const WB_TOMBSTONE_MS = 30 * 24 * 3600 * 1000;
+function wbId(prefix) { return `${prefix}_${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`; }
+function wbSafeId(id) { return /^[a-z0-9_]{3,60}$/i.test(id || '') ? id : null; }
+function loadWbIndex() { try { const d = JSON.parse(fs.readFileSync(WB_INDEX_FILE, 'utf8')); return Array.isArray(d.boards) ? d : { boards: [] }; } catch { return { boards: [] }; } }
+function saveWbIndex(d) { try { writeJsonAtomic(WB_INDEX_FILE, d); } catch (e) { console.error('[WHITEBOARD]', e.message); } }
+function wbFile(id) { return path.join(DATA_DIR, `wb-${id}.json`); }
+function loadWbBoard(id) { try { const d = JSON.parse(fs.readFileSync(wbFile(id), 'utf8')); return { version: d.version || 0, objects: Array.isArray(d.objects) ? d.objects : [] }; } catch { return { version: 0, objects: [] }; } }
+function saveWbBoard(id, d) { try { writeJsonAtomic(wbFile(id), d); } catch (e) { console.error('[WHITEBOARD]', e.message); } }
+
+app.get('/whiteboard-uploads/:filename', (req, res) => {
+  const safeName = path.basename(req.params.filename);
+  res.sendFile(path.join(WB_UPLOADS_DIR, safeName), (err) => { if (err) res.status(404).end(); });
+});
+
+app.get('/api/whiteboard/boards', requireAuth, requireWhiteboard, (req, res) => {
+  res.json({ ok: true, boards: loadWbIndex().boards.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)) });
+});
+app.post('/api/whiteboard/boards', requireAuth, requireWhiteboard, (req, res) => {
+  const name = sanitizeText(req.body.name, 80) || 'Nová tabule';
+  const idx = loadWbIndex();
+  const board = { id: wbId('wb'), name, createdBy: req.session.icName, createdAt: Date.now(), updatedAt: Date.now(), updatedBy: req.session.icName };
+  idx.boards.push(board);
+  saveWbIndex(idx);
+  saveWbBoard(board.id, { version: 0, objects: [] });
+  res.json({ ok: true, board });
+});
+app.put('/api/whiteboard/boards/:id', requireAuth, requireWhiteboard, (req, res) => {
+  const idx = loadWbIndex();
+  const b = idx.boards.find(x => x.id === req.params.id);
+  if (!b) return res.json({ ok: false, error: 'Tabule nenalezena' });
+  const name = sanitizeText(req.body.name, 80);
+  if (!name) return res.json({ ok: false, error: 'Vyplň název' });
+  b.name = name; saveWbIndex(idx);
+  res.json({ ok: true, board: b });
+});
+app.delete('/api/whiteboard/boards/:id', requireAuth, requireWhiteboard, (req, res) => {
+  const idx = loadWbIndex();
+  const b = idx.boards.find(x => x.id === req.params.id);
+  if (!b) return res.json({ ok: false, error: 'Tabule nenalezena' });
+  if (b.createdBy !== req.session.icName && (req.session.realAccessLevel ?? req.session.accessLevel ?? 3) > 2) {
+    return res.status(403).json({ ok: false, error: 'Tabuli smí smazat jen její autor nebo vedení' });
+  }
+  idx.boards = idx.boards.filter(x => x.id !== b.id); saveWbIndex(idx);
+  const data = loadWbBoard(b.id);
+  data.objects.forEach(o => { if (o.src && o.src.startsWith('/whiteboard-uploads/')) fs.unlink(path.join(WB_UPLOADS_DIR, path.basename(o.src)), () => {}); });
+  fs.unlink(wbFile(b.id), () => {});
+  res.json({ ok: true });
+});
+app.get('/api/whiteboard/boards/:id', requireAuth, requireWhiteboard, (req, res) => {
+  const b = loadWbIndex().boards.find(x => x.id === req.params.id);
+  if (!b || !wbSafeId(b.id)) return res.json({ ok: false, error: 'Tabule nenalezena' });
+  const d = loadWbBoard(b.id);
+  res.json({ ok: true, board: b, version: d.version, objects: d.objects.filter(o => !o.del) });
+});
+app.get('/api/whiteboard/boards/:id/changes', requireAuth, requireWhiteboard, (req, res) => {
+  const b = loadWbIndex().boards.find(x => x.id === req.params.id);
+  if (!b) return res.json({ ok: false, error: 'Tabule nenalezena' });
+  const since = parseInt(req.query.since) || 0;
+  const d = loadWbBoard(b.id);
+  res.json({ ok: true, version: d.version, changes: d.objects.filter(o => (o.v || 0) > since), meta: { name: b.name, updatedBy: b.updatedBy, updatedAt: b.updatedAt } });
+});
+app.post('/api/whiteboard/boards/:id/save', requireAuth, requireWhiteboard, (req, res) => {
+  const idx = loadWbIndex();
+  const b = idx.boards.find(x => x.id === req.params.id);
+  if (!b) return res.json({ ok: false, error: 'Tabule nenalezena' });
+  const incoming = Array.isArray(req.body.objects) ? req.body.objects.slice(0, 1500) : [];
+  const baseVersion = parseInt(req.body.baseVersion) || 0;
+  const d = loadWbBoard(b.id);
+  const map = new Map(d.objects.map(o => [o.id, o]));
+  const version = d.version + 1;
+  const now = Date.now();
+  let wrote = 0;
+  for (const raw of incoming) {
+    const id = wbSafeId(raw && raw.id);
+    if (!id || typeof raw.t !== 'string') continue;
+    const cur = map.get(id);
+    const u = Number(raw.u) || now;
+    if (cur && (cur.u || 0) > u) continue;                        // na serveru je novější verze
+    if (!cur && map.size >= WB_MAX_OBJECTS) continue;
+    const o = { id, t: raw.t.slice(0, 12), u, v: version, by: req.session.icName };
+    if (raw.del) o.del = true;
+    else {
+      ['x', 'y', 'w', 'h', 'x1', 'y1', 'x2', 'y2', 'sw', 'fs', 'z', 'rot'].forEach(k => { if (typeof raw[k] === 'number' && isFinite(raw[k])) o[k] = raw[k]; });
+      ['c', 'fill', 'txt'].forEach(k => { if (typeof raw[k] === 'string') o[k] = raw[k].slice(0, k === 'txt' ? 2000 : 40); });
+      if (typeof raw.src === 'string' && raw.src.startsWith('/whiteboard-uploads/')) o.src = raw.src;
+      if (Array.isArray(raw.pts)) o.pts = raw.pts.slice(0, 6000).map(n => Number(n)).filter(n => isFinite(n));
+    }
+    map.set(id, o); wrote++;
+  }
+  let objects = [...map.values()].filter(o => !(o.del && now - (o.u || 0) > WB_TOMBSTONE_MS));
+  saveWbBoard(b.id, { version, objects });
+  b.updatedAt = now; b.updatedBy = req.session.icName; saveWbIndex(idx);
+  res.json({ ok: true, version, wrote, changes: objects.filter(o => (o.v || 0) > baseVersion && o.v !== version) });
+});
+app.post('/api/whiteboard/upload', requireAuth, requireWhiteboard, (req, res) => {
+  const m = (req.body.image || '').toString().match(/^data:image\/(png|jpe?g|webp|gif);base64,(.+)$/);
+  if (!m) return res.json({ ok: false, error: 'Neplatný obrázek' });
+  const buffer = Buffer.from(m[2], 'base64');
+  if (buffer.length > 6 * 1024 * 1024) return res.json({ ok: false, error: 'Obrázek je příliš velký (max 6 MB)' });
+  const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+  const filename = `wb_${Date.now()}_${Math.floor(Math.random() * 1e6)}.${ext}`;
+  try { fs.writeFileSync(path.join(WB_UPLOADS_DIR, filename), buffer); res.json({ ok: true, url: `/whiteboard-uploads/${filename}` }); }
+  catch (e) { console.error('[WHITEBOARD IMG]', e.message); res.json({ ok: false, error: 'Obrázek se nepodařilo uložit' }); }
+});
+app.get('/whiteboard', requireAuth, requireWhiteboard, (req, res) => res.send(renderWhiteboard(req)));
+
 // ── SKLAD — CENÍK ──
 const CENIK_FILE = path.join(DATA_DIR, 'cenik.json');
 const CENIK_DEFAULT = {
@@ -714,8 +1277,8 @@ const CENIK_DEFAULT = {
 };
 function loadCenik() {
   try {
-    if (!fs.existsSync(CENIK_FILE)) return CENIK_DEFAULT;
-    return JSON.parse(fs.readFileSync(CENIK_FILE, 'utf8')) || CENIK_DEFAULT;
+    if (!fs.existsSync(CENIK_FILE)) return sPevnymiCenami(CENIK_DEFAULT);
+    return sPevnymiCenami(JSON.parse(fs.readFileSync(CENIK_FILE, 'utf8')) || CENIK_DEFAULT);
   } catch { return CENIK_DEFAULT; }
 }
 function saveCenik(data) {
@@ -819,7 +1382,7 @@ async function checkStockMilestone(sekce, sheetName) {
         await discord.notifyVyznamenani(
           `Milník — ${SEKCE_LABEL[sekce] || sekce}`,
           `${SEKCE_LABEL[sekce] || sekce} poprvé přesáhl **${hranice.toLocaleString('cs-CZ')} ks** celkem.`,
-          'Organizace Albion', null,
+          'Organizace Caledonia', null,
         );
         return;
       }
@@ -843,7 +1406,7 @@ async function checkPenizeMilestone() {
           await discord.notifyVyznamenani(
             `Milník — Pokladna (${mena.toUpperCase()})`,
             `Pokladna organizace poprvé přesáhla **${symbol}${hranice.toLocaleString('cs-CZ')}**.`,
-            'Organizace Albion', null,
+            'Organizace Caledonia', null,
           );
           break;
         }
@@ -953,9 +1516,12 @@ const sseClients = new Set();
 function broadcastSSE(event, data) {
   const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const client of sseClients) {
+    // Legál nesmí dostávat události ze skladu, účetnictví apod.
+    if (client.albionScope === 'legal' && !LEGAL_SSE_EVENTS.has(event)) continue;
     try { client.write(msg); } catch {}
   }
 }
+const LEGAL_SSE_EVENTS = new Set(['seasonChange', 'garageUpdate', 'nemovitostiUpdate', 'achievementUpdate']);
 
 // nav.js má už dlouho posluchač na SSE event 'achievementUpdate' (bell toast
 // "Vyznamenání · Label — Uživatel"), ale nikdy se neemitoval — grant() v
@@ -981,6 +1547,7 @@ app.get('/api/events', requireAuth, (req, res) => {
   res.flushHeaders();
   res.write(`event: ping\ndata: ok\n\n`);
   res.albionIcName = req.session.icName;
+  res.albionScope = req.session.scope;
   sseClients.add(res);
   req.on('close', () => sseClients.delete(res));
 });
@@ -1070,15 +1637,19 @@ app.get('/auth/callback', async (req, res) => {
 app.get('/manifest.webmanifest', (req, res) => {
   res.setHeader('Content-Type', 'application/manifest+json');
   res.json({
-    name: 'Albion',
-    short_name: 'Albion',
-    description: 'Albion — interní rejstřík organizace',
+    id: '/home',
+    scope: '/',
+    lang: 'cs',
+    categories: ['productivity', 'social'],
+    name: 'Caledonia · VassClair',
+    short_name: 'Caledonia',
+    description: 'Caledonia (VassClair) — spojení rodin Sinclair a Vass — interní rejstřík organizace',
     start_url: '/home',
     display: 'standalone',
-    background_color: '#0A0908',
-    theme_color: '#0A0908',
+    background_color: '#070A04',
+    theme_color: '#070A04',
     icons: [
-      { src: '/logo.png', sizes: '192x192', type: 'image/png' },
+      { src: '/logo-192.png', sizes: '192x192', type: 'image/png' },
       { src: '/logo.png', sizes: '512x512', type: 'image/png' },
     ],
   });
@@ -1109,7 +1680,16 @@ app.post('/register/complete', async (req, res) => {
   if (password.length < 6) return res.redirect('/register/complete?error=password_short');
   const hash = await bcrypt.hash(password, 10);
   try {
-    db.prepare('INSERT INTO users (discord_id, discord_username, ic_name, password_hash) VALUES (?, ?, ?, ?)').run(dUser.id, dUser.username, ic_name, hash);
+    // dřív odstraněný člen se vrátil na Discord → obnovit starý záznam místo vložení duplicity
+    const dm = { ...loadDeleted() };
+    const oldKey = Object.keys(dm).find(k => String(dm[k].discordId) === String(dUser.id));
+    if (oldKey) {
+      delete dm[oldKey]; saveDeleted(dm);
+      db.setPasswordHash(parseInt(oldKey), hash);
+      db.updateIcName(parseInt(oldKey), ic_name);
+    } else {
+      db.prepare('INSERT INTO users (discord_id, discord_username, ic_name, password_hash) VALUES (?, ?, ?, ?)').run(dUser.id, dUser.username, ic_name, hash);
+    }
     req.session.pendingDiscord = null;
     discord.notifyRegistrace(ic_name, dUser.username, dUser.id).catch(e => console.error('[REGISTRACE NOTIFY]', e.message));
     discord.notifyPersonalni('nastup', ic_name, `Discord: @${dUser.username}`).catch(() => {});
@@ -1165,9 +1745,13 @@ app.post('/login/password', async (req, res) => {
     try { db.setAccessLevel(user.id, req.session.accessLevel); } catch (e) {}
   } catch (e) {
     console.error('[LOGIN ROLES]', e.message);
-    req.session.accessLevel = 3;
-    req.session.realAccessLevel = 3;
-    req.session.isAssociate = true;
+    // Discord při přihlášení neodpověděl — nesnižovat hodnost na Member, ale použít naposledy známou z databáze
+    // (za ~30 s se role zkusí načíst znovu).
+    const lastKnown = user.access_level || 3;
+    req.session.accessLevel = lastKnown;
+    req.session.realAccessLevel = lastKnown;
+    req.session.isAssociate = false;
+    req.session.discordCheckedAt = Date.now() - DISCORD_CHECK_INTERVAL_MS + 30 * 1000;
   }
   try { req.session.department = getDepartmentForUser(user.id); } catch (e) { req.session.department = null; }
   try { db.setLastLogin(user.id, new Date().toISOString()); } catch (e) { console.error('[LOGIN]', e.message); }
@@ -1176,6 +1760,30 @@ app.post('/login/password', async (req, res) => {
 });
 
 app.get('/logout', (req, res) => { req.session.destroy(); res.redirect('/login'); });
+
+// ── MOJE ROLE (diagnostika + vynucené obnovení) ──
+app.get('/api/me/roles-debug', requireAuth, async (req, res) => {
+  const out = { ok: true, sessionLevel: req.session.accessLevel || 3, realLevel: req.session.realAccessLevel || null, isAssociate: !!req.session.isAssociate, roles: [], computedLevel: null, error: null };
+  try { const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.session.userId); out.dbLevel = u ? (u.access_level || null) : null; } catch (e) {}
+  try {
+    if (!req.session.discordId) out.error = 'V session chybí Discord ID — odhlas se a přihlas znovu.';
+    else {
+      const roles = await discord.getMemberRoles(req.session.discordId);
+      if (roles === null) out.error = 'Discord tě na serveru nevidí.';
+      else { out.roles = describeRoles(roles); out.computedLevel = levelFromRoleIds(roles); out.associateOnly = isAssociateOnly(roles); }
+    }
+  } catch (e) { out.error = 'Discord neodpověděl: ' + e.message; }
+  res.json(out);
+});
+
+app.post('/api/me/refresh-roles', requireAuth, async (req, res) => {
+  if (!req.session.discordId) return res.json({ ok: false, error: 'V session chybí Discord ID — odhlas se a přihlas znovu.' });
+  try {
+    const r = await refreshSessionRoles(req);
+    if (r.gone) return res.json({ ok: false, error: 'Discord tě na serveru nevidí.' });
+    res.json({ ok: true, level: req.session.realAccessLevel, isAssociate: !!req.session.isAssociate });
+  } catch (e) { res.json({ ok: false, error: 'Discord neodpověděl: ' + e.message }); }
+});
 
 // ── PROFIL — správa aliasů a IC jména ────────────────────────────────────────
 app.get('/profil', requireAuth, (req, res) => {
@@ -1270,14 +1878,14 @@ app.get('/api/search', requireAuth, (req, res) => {
     });
   } catch (e) {}
   try {
-    loadGarage().forEach(c => {
+    loadGarage().filter(c => req.session.scope !== 'legal' || c.verejne === true).forEach(c => {
       if ((c.spz || '').toLowerCase().includes(q) || (c.nazev || '').toLowerCase().includes(q)) {
         results.push({ type: 'vůz', label: `${c.spz} — ${c.nazev}`, href: '/garaz' });
       }
     });
   } catch (e) {}
   try {
-    loadNemovitosti().forEach(n => {
+    loadNemovitosti().filter(n => req.session.scope !== 'legal' || n.viditelnost !== 'vedeni').forEach(n => {
       if ((n.nazev || '').toLowerCase().includes(q) || (n.postal || '').toLowerCase().includes(q)) {
         results.push({ type: 'nemovitost', label: n.nazev, href: '/nemovitosti' });
       }
@@ -1290,7 +1898,13 @@ app.get('/api/search', requireAuth, (req, res) => {
       }
     });
   } catch (e) {}
-  res.json({ ok: true, results: results.slice(0, 25) });
+  try {
+    loadRodokmen().persons.forEach(p => {
+      if ((p.jmeno || '').toLowerCase().includes(q)) results.push({ type: 'rodokmen', label: p.jmeno, href: '/rodokmen' });
+    });
+  } catch (e) {}
+  const out = req.session.scope === 'legal' ? results.filter(r => r.type === 'vůz' || r.type === 'nemovitost' || r.type === 'rodokmen') : results;
+  res.json({ ok: true, results: out.slice(0, 25) });
 });
 
 // ── ADMIN — správa členů (Founder/Council) ───────────────────────────────────
@@ -1298,6 +1912,61 @@ function requireFounderCouncil(req, res, next) {
   if (req.session.accessLevel !== 1) return res.status(403).json({ ok: false, error: 'Jen Founder/Council' });
   next();
 }
+
+// ── ADMIN: členové na webu vs. na Discordu + odstranění ──
+let MEMBER_STATUS_CACHE = { at: 0, key: '', data: null };
+app.get('/api/admin/members-status', requireAuth, requireFounderCouncil, async (req, res) => {
+  const users = db.prepare('SELECT * FROM users').all();
+  const key = users.map(u => u.id).join(',');
+  const now = Date.now();
+  const deleted = Object.values(loadDeleted()).sort((a, b) => (a.icName || '').localeCompare(b.icName || '', 'cs'));
+  if (req.query.refresh !== '1' && MEMBER_STATUS_CACHE.data && MEMBER_STATUS_CACHE.key === key && now - MEMBER_STATUS_CACHE.at < 3 * 60 * 1000) {
+    return res.json({ ok: true, members: MEMBER_STATUS_CACHE.data, deleted });
+  }
+  const out = []; let idx = 0;
+  const worker = async () => {
+    while (idx < users.length) {
+      const u = users[idx++]; let on = null;
+      try { on = (await discord.getMemberRoles(u.discord_id)) === null ? false : true; } catch (e) { on = null; }
+      out.push({ id: u.id, icName: u.ic_name, discordUsername: u.discord_username, level: u.access_level || 3, onDiscord: on, lastLogin: u.last_login_at || null, self: u.id === req.session.userId });
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  out.sort((a, b) => (a.onDiscord === false ? 0 : 1) - (b.onDiscord === false ? 0 : 1) || (a.icName || '').localeCompare(b.icName || '', 'cs'));
+  MEMBER_STATUS_CACHE = { at: now, key, data: out };
+  res.json({ ok: true, members: out, deleted });
+});
+app.post('/api/admin/members/:id/delete', requireAuth, requireFounderCouncil, (req, res) => {
+  const id = parseInt(req.params.id);
+  if (!Number.isInteger(id)) return res.json({ ok: false, error: 'Neplatné ID' });
+  if (id === req.session.userId) return res.json({ ok: false, error: 'Sám sebe odstranit nemůžeš' });
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  if (!u) return res.json({ ok: false, error: 'Člen nenalezen' });
+  softDeleteUser(u, req.session.icName);
+  MEMBER_STATUS_CACHE = { at: 0, key: '', data: null };
+  res.json({ ok: true });
+});
+app.post('/api/admin/members/delete-missing', requireAuth, requireFounderCouncil, async (req, res) => {
+  const ids = (Array.isArray(req.body.ids) ? req.body.ids : []).map(x => parseInt(x)).filter(Number.isInteger).slice(0, 200);
+  let removed = 0, skipped = 0;
+  for (const id of ids) {
+    if (id === req.session.userId) { skipped++; continue; }
+    const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    if (!u) { skipped++; continue; }
+    let gone = false;
+    try { gone = (await discord.getMemberRoles(u.discord_id)) === null; } catch (e) { gone = false; }   // před smazáním znovu ověřit na Discordu
+    if (gone) { softDeleteUser(u, req.session.icName); removed++; } else skipped++;
+  }
+  MEMBER_STATUS_CACHE = { at: 0, key: '', data: null };
+  res.json({ ok: true, removed, skipped });
+});
+app.post('/api/admin/members/:id/restore', requireAuth, requireFounderCouncil, (req, res) => {
+  const m = { ...loadDeleted() };
+  if (!m[String(req.params.id)]) return res.json({ ok: false, error: 'Záznam nenalezen' });
+  delete m[String(req.params.id)]; saveDeleted(m);
+  MEMBER_STATUS_CACHE = { at: 0, key: '', data: null };
+  res.json({ ok: true });
+});
 
 app.get('/api/admin/members', requireAuth, requireFounderCouncil, (req, res) => {
   const members = db.prepare('SELECT * FROM users').all()
@@ -1336,14 +2005,14 @@ function renderProfil(req, user, aliases) {
   const isFounderCouncil = req.session.realAccessLevel === 1;
   return `<!DOCTYPE html><html lang="cs"><head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Albion — Profil</title>
+  <title>Caledonia — Profil</title>
   ${baseStyles()}
   </head><body>
   ${renderNav(req, '')}
   <main>
     <div class="page-header">
       <div>
-        <div class="page-label">Organizace Albion</div>
+        <div class="page-label">Caledonia · VassClair</div>
         <h1 class="page-title">Profil</h1>
         <p class="page-sub">Nastavení IC jména, hesla a Discord aliasů pro správné přiřazení záznamů</p>
       </div>
@@ -1399,6 +2068,19 @@ function renderProfil(req, user, aliases) {
       </div>
 
       <div class="card" style="grid-column:1/-1">
+        <div class="card-header"><span class="card-title">Výkon</span><span class="card-badge">Plynulost webu</span></div>
+        <p style="font-size:0.84rem;color:var(--ivory-dim);margin-bottom:1rem;line-height:1.7">Pokud ti web seká (třeba při hraní), zapni <strong>Lehký režim</strong> — vypne animace, záře a stíny. „Automaticky“ ho zapne jen na slabších počítačích. Nastavení platí jen pro tento prohlížeč.</p>
+        <select id="lite-select" style="max-width:320px"><option value="auto">Automaticky</option><option value="on">Lehký režim zapnutý</option><option value="off">Lehký režim vypnutý</option></select>
+      </div>
+
+      <div class="card" style="grid-column:1/-1">
+        <div class="card-header"><span class="card-title">Moje role z Discordu</span><span class="card-badge">Oprávnění na webu</span></div>
+        <p style="font-size:0.84rem;color:var(--ivory-dim);margin-bottom:1rem;line-height:1.7">Oprávnění na webu (Sklad, Účetnictví…) se berou z tvých rolí na Discordu. Po změně role se to na webu projeví do 5 minut, nebo hned po kliknutí na tlačítko níže.</p>
+        <div id="roles-box"><div class="ledger-loading">Načítám…</div></div>
+        <button class="btn-submit" onclick="refreshRoles()" style="width:auto;padding:0.7rem 1.3rem;margin-top:0.8rem">Obnovit role z Discordu</button>
+      </div>
+
+      <div class="card" style="grid-column:1/-1">
         <div class="card-header"><span class="card-title">Trading karta — IC údaje</span><span class="card-badge">Viditelné na kartě</span></div>
         <p style="font-size:0.84rem;color:var(--ivory-dim);margin-bottom:1.2rem;line-height:1.7">Tyto údaje se zobrazí na tvé trading kartě. Fotku vlož přes <strong style="color:var(--brass-bright)">Ctrl+V</strong> (screenshot) nebo klikni a vyber soubor.</p>
 
@@ -1442,6 +2124,40 @@ function renderProfil(req, user, aliases) {
             <option value="none">Žádný</option><option value="vanoce">Vánoce</option><option value="halloween">Halloween</option><option value="novy-rok">Nový rok</option>
           </select>
         </div>
+        <div class="card" style="grid-column:1/-1">
+          <div class="card-header"><span class="card-title">Legál / Nelegál</span><span class="card-badge">Founder/Council</span></div>
+          <p style="font-size:0.84rem;color:var(--ivory-dim);margin-bottom:1rem;line-height:1.7"><strong>Legál</strong> vidí jen Deník, veřejné vozy, veřejné nemovitosti a Rodokmen (vzhled Caledonia). <strong>Nelegál</strong> vidí celý web podle své hodnosti, vzhled je Obsidian a má záložku Whiteboard. Nepřiřazení členové jsou <strong id="scope-default">Legál</strong>, vedení je bez přídělu Nelegál.</p>
+          <div style="display:flex;gap:0.6rem;flex-wrap:wrap;margin-bottom:1rem">
+            <button class="modal-btn-cancel" style="padding:0.4rem 0.9rem" onclick="bulkScope('illegal')">Nepřiřazené → Nelegál</button>
+            <button class="modal-btn-cancel" style="padding:0.4rem 0.9rem" onclick="bulkScope('legal')">Nepřiřazené → Legál</button>
+            <span style="flex:1"></span>
+            <button class="modal-btn-cancel" style="padding:0.4rem 0.9rem" onclick="previewScope('legal')">Náhled jako Legál</button>
+            <button class="modal-btn-cancel" style="padding:0.4rem 0.9rem" onclick="previewScope('illegal')">Náhled jako Nelegál</button>
+            <button class="modal-btn-cancel" style="padding:0.4rem 0.9rem" onclick="previewScope('')">Zrušit náhled</button>
+          </div>
+          <div id="scope-list"><div class="ledger-loading">Načítám členy…</div></div>
+          <div class="folio-rule tight"></div>
+          <div class="panel-list-label" style="font-family:var(--font-label);font-size:0.58rem;letter-spacing:0.2em;text-transform:uppercase;color:var(--brass);margin-bottom:0.8rem">Veřejné vozy (vidí je i Legál)</div>
+          <div id="scope-cars"><div class="ledger-loading">Načítám vozy…</div></div>
+        </div>
+        <div class="card" style="grid-column:1/-1">
+          <div class="card-header"><span class="card-title">Reserve Fund</span><span class="card-badge">Founder/Council</span></div>
+          <p style="font-size:0.84rem;color:var(--ivory-dim);margin-bottom:1rem;line-height:1.7">Když je Reserve Fund <strong>vypnutý</strong>, nikdo nic neplatí, nikomu se nepřipomíná splatnost a v pondělí se na Discord neposílá seznam dlužníků. Peníze už na jeho účtu zůstávají.</p>
+          <label style="display:flex;align-items:center;gap:0.6rem;font-family:var(--font-mono);font-size:0.82rem;color:var(--ivory);cursor:pointer;margin-bottom:0.9rem"><input type="checkbox" id="rf-enabled" style="width:auto"> Reserve Fund je zapnutý</label>
+          <div style="display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap"><span style="font-family:var(--font-mono);font-size:0.78rem;color:var(--ivory-dim)">Týdenní částka ($)</span><input type="number" id="rf-amount" min="1" max="100000" style="width:140px"><button class="modal-btn-cancel" style="padding:0.4rem 0.9rem" onclick="saveReserveAmount()">Uložit částku</button></div>
+        </div>
+
+        <div class="card" style="grid-column:1/-1">
+          <div class="card-header"><span class="card-title">Odstranění členů z webu</span><span class="card-badge">Founder/Council</span></div>
+          <p style="font-size:0.84rem;color:var(--ivory-dim);margin-bottom:1rem;line-height:1.7">Web si pamatuje každého, kdo se kdy zaregistroval, i když už není na Discordu. Tady vidíš, kdo na Discordu <strong>chybí</strong>, a můžeš ho odstranit. Odstraněný člen zmizí ze všech seznamů a nemůže se přihlásit; historie ve Sheets zůstává. Kdykoli ho můžeš obnovit a když se vrátí na Discord a znovu zaregistruje, jeho starý záznam se obnoví.</p>
+          <div style="display:flex;gap:0.6rem;flex-wrap:wrap;margin-bottom:1rem">
+            <button class="modal-btn-cancel" style="padding:0.4rem 0.9rem" onclick="loadMembersStatus(true)">Znovu zkontrolovat na Discordu</button>
+            <button class="modal-btn-cancel" id="mem-missing-btn" style="padding:0.4rem 0.9rem" onclick="deleteMissing()" disabled>Smazat všechny, kdo nejsou na Discordu</button>
+          </div>
+          <div id="mem-list"><div class="ledger-loading">Ověřuji členy na Discordu…</div></div>
+          <div id="mem-deleted"></div>
+        </div>
+
         <div class="card" style="grid-column:1/-1">
           <div class="card-header"><span class="card-title">Správa členů</span><span class="card-badge">Founder/Council</span></div>
           <p style="font-size:0.84rem;color:var(--ivory-dim);margin-bottom:1rem;line-height:1.7">Pokud se člen zamkne (zapomenuté heslo a nemůže / nechce použít Discord OAuth), můžeš mu tady vystavit nové dočasné heslo — pošle se mu přes Discord DM.</p>
@@ -1524,6 +2240,43 @@ function renderProfil(req, user, aliases) {
     window.changePassword = changePassword;
 
     renderAliases();
+
+    (function liteInit(){
+      const sel=document.getElementById('lite-select'); if(!sel) return;
+      let v=null; try{ v=localStorage.getItem('lite'); }catch(e){}
+      sel.value = v==='1' ? 'on' : (v==='0' ? 'off' : 'auto');
+      sel.addEventListener('change', function(){
+        try{ if(sel.value==='on') localStorage.setItem('lite','1'); else if(sel.value==='off') localStorage.setItem('lite','0'); else localStorage.removeItem('lite'); }catch(e){}
+        const weak=(navigator.hardwareConcurrency||8)<=4||(navigator.deviceMemory||8)<=4;
+        document.documentElement.classList.toggle('lite', sel.value==='on'||(sel.value==='auto'&&weak));
+        showToast('Nastavení výkonu uloženo');
+      });
+    })();
+    function levelName(l){ return l===1?'Founder / Council / GenK':(l===2?'Senior Member':'Member / Associate'); }
+    async function loadRolesBox(){
+      const box=document.getElementById('roles-box');
+      try{
+        const res=await fetch('/api/me/roles-debug',{cache:'no-store'});
+        const d=await res.json();
+        let h='<div class="manifest-row"><span class="mr-name">Hodnost, kterou teď vidí web</span><span class="mr-dots"></span><span class="mr-val">'+levelName(d.sessionLevel)+(d.isAssociate?' (Associate)':'')+'</span></div>';
+        if(d.computedLevel!=null) h+='<div class="manifest-row"><span class="mr-name">Hodnost podle tvých Discord rolí</span><span class="mr-dots"></span><span class="mr-val">'+levelName(d.computedLevel)+'</span></div>';
+        if(d.error) h+='<div style="margin-top:0.7rem;font-family:var(--font-mono);font-size:0.78rem;color:var(--oxblood-bright)">'+escHtml(d.error)+'</div>';
+        if(d.roles&&d.roles.length){
+          h+='<div style="margin-top:0.9rem;font-family:var(--font-label);font-size:0.58rem;letter-spacing:0.2em;text-transform:uppercase;color:var(--brass)">Tvoje role (ID)</div>';
+          h+=d.roles.map(function(r){return '<div style="font-family:var(--font-mono);font-size:0.76rem;padding:0.25rem 0;color:'+(r.key?'var(--ivory)':'var(--ivory-faint)')+'">'+escHtml(r.id)+' &nbsp;→&nbsp; '+(r.key?escHtml(r.key):'<em>web tuto roli nezná</em>')+'</div>';}).join('');
+          if(!d.roles.some(function(r){return r.key;})) h+='<div style="margin-top:0.7rem;font-size:0.82rem;line-height:1.7;color:var(--oxblood-bright)">Žádná z tvých rolí není web rozpoznaná, proto jsi Member. Nejspíš mají role na Discordu jiná ID než ta, která má web nastavená. Pošli tato ID adminovi.</div>';
+        } else if(!d.error) h+='<div style="margin-top:0.7rem;font-size:0.82rem;color:var(--ivory-faint)">Na Discordu nemáš žádné role.</div>';
+        box.innerHTML=h;
+      }catch(e){ box.innerHTML='<div style="color:var(--ivory-faint)">Nepodařilo se načíst.</div>'; }
+    }
+    async function refreshRoles(){
+      const res=await fetch('/api/me/refresh-roles',{method:'POST'});
+      const d=await res.json();
+      if(d.ok){ showToast('Role obnoveny — hodnost: '+levelName(d.level)); await loadRolesBox(); setTimeout(function(){location.reload();},900); }
+      else showToast(d.error||'Obnovení se nepovedlo', true);
+    }
+    window.refreshRoles=refreshRoles;
+    loadRolesBox();
 
     let pendingCardPhoto = null;
 
@@ -1633,6 +2386,106 @@ function renderProfil(req, user, aliases) {
       }catch(e){ wrap.innerHTML='<div style="color:var(--ivory-faint)">Nelze načíst</div>'; }
     }
     loadDiscordStatus();
+
+    async function loadScopeAdmin(){
+      const list=document.getElementById('scope-list'), cars=document.getElementById('scope-cars');
+      try{
+        const res=await fetch('/api/admin/scopes',{cache:'no-store'});
+        const d=await res.json();
+        if(!d.ok){ list.innerHTML='<div style="color:var(--ivory-faint)">Nelze načíst</div>'; return; }
+        document.getElementById('scope-default').textContent = d.defaultScope==='illegal' ? 'Nelegál' : 'Legál';
+        list.innerHTML = d.members.map(function(m){
+          return '<div class="manifest-row"><span class="mr-name">'+escHtml(m.icName||'—')+(m.assigned?'':' <span style="color:var(--ivory-faint);font-size:0.7rem">(nepřiřazeno)</span>')+'</span><span class="mr-dots"></span><span class="mr-val">'+
+            '<select data-uid="'+m.id+'" onchange="setScope(this.dataset.uid,this.value)" style="width:auto;padding:0.25rem 0.6rem"><option value="legal"'+(m.scope==='legal'?' selected':'')+'>Legál</option><option value="illegal"'+(m.scope==='illegal'?' selected':'')+'>Nelegál</option></select></span></div>';
+        }).join('') || ledgerEmptyHTML('Žádní členové',true);
+        cars.innerHTML = d.cars.length ? d.cars.map(function(c){
+          return '<label class="manifest-row" style="cursor:pointer"><span class="mr-name">'+escHtml(c.spz)+' — '+escHtml(c.nazev)+'</span><span class="mr-dots"></span><span class="mr-val"><input type="checkbox" data-cid="'+escHtml(c.id)+'"'+(c.verejne?' checked':'')+' onchange="setCarPublic(this.dataset.cid,this.checked)" style="width:auto"></span></label>';
+        }).join('') : ledgerEmptyHTML('Žádné vozy v garáži',true);
+      }catch(e){ list.innerHTML='<div style="color:var(--ivory-faint)">Nelze načíst</div>'; }
+    }
+    async function setScope(userId, scope){
+      const res=await fetch('/api/admin/scopes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({userId:parseInt(userId),scope})});
+      const d=await res.json();
+      if(d.ok) showToast('Příděl uložen'); else showToast(d.error||'Chyba', true);
+    }
+    async function bulkScope(scope){
+      if(!confirm('Nastavit všem dosud nepřiřazeným členům (mimo vedení) příděl '+(scope==='illegal'?'Nelegál':'Legál')+'?')) return;
+      const res=await fetch('/api/admin/scopes-bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope,onlyUnassigned:true})});
+      const d=await res.json();
+      if(d.ok){ showToast('Změněno: '+d.changed+' členů'); loadScopeAdmin(); } else showToast(d.error||'Chyba', true);
+    }
+    async function setCarPublic(id, verejne){
+      const res=await fetch('/api/admin/garage-public',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,verejne})});
+      const d=await res.json();
+      if(d.ok) showToast(verejne?'Vůz je nově veřejný':'Vůz už není veřejný'); else showToast(d.error||'Chyba', true);
+    }
+    async function previewScope(scope){
+      const res=await fetch('/api/admin/view-as-scope',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope})});
+      const d=await res.json();
+      if(d.ok) location.href='/home'; else showToast(d.error||'Chyba', true);
+    }
+    window.setScope=setScope; window.bulkScope=bulkScope; window.setCarPublic=setCarPublic; window.previewScope=previewScope;
+    loadScopeAdmin();
+
+    async function loadReserveAdmin(){
+      try{
+        const res=await fetch('/api/reserve-fund/config',{cache:'no-store'}); const d=await res.json();
+        if(d.ok){ document.getElementById('rf-enabled').checked=!!d.enabled; document.getElementById('rf-amount').value=d.amount; }
+      }catch(e){}
+      document.getElementById('rf-enabled').addEventListener('change',async function(){
+        const enabled=this.checked;
+        const r=await fetch('/api/reserve-fund/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});
+        const d=await r.json();
+        if(d.ok) showToast(enabled?'Reserve Fund zapnut':'Reserve Fund vypnut'); else { showToast(d.error||'Chyba',true); this.checked=!enabled; }
+      });
+    }
+    async function saveReserveAmount(){
+      const amount=parseInt(document.getElementById('rf-amount').value);
+      const r=await fetch('/api/reserve-fund/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({amount})});
+      const d=await r.json(); if(d.ok) showToast('Částka uložena'); else showToast(d.error||'Chyba',true);
+    }
+    window.saveReserveAmount=saveReserveAmount;
+
+    let MEM_MISSING=[];
+    async function loadMembersStatus(force){
+      const box=document.getElementById('mem-list');
+      box.innerHTML='<div class="ledger-loading">Ověřuji členy na Discordu… (může to chvíli trvat)</div>';
+      try{
+        const res=await fetch('/api/admin/members-status'+(force?'?refresh=1':''),{cache:'no-store'}); const d=await res.json();
+        if(!d.ok){ box.innerHTML='<div style="color:var(--ivory-faint)">Nelze načíst</div>'; return; }
+        MEM_MISSING=d.members.filter(function(m){ return m.onDiscord===false && !m.self; });
+        const btn=document.getElementById('mem-missing-btn');
+        btn.textContent='Smazat všechny, kdo nejsou na Discordu ('+MEM_MISSING.length+')'; btn.disabled=!MEM_MISSING.length;
+        box.innerHTML=d.members.map(function(m){
+          const badge = m.onDiscord===true ? '<span style="color:#6FBF52">na Discordu</span>' : (m.onDiscord===false ? '<span style="color:var(--oxblood-bright);font-weight:600">NENÍ na Discordu</span>' : '<span style="color:var(--ivory-faint)">neověřeno</span>');
+          const del = m.self ? '<span style="color:var(--ivory-faint);font-size:0.72rem">(ty)</span>' : '<button class="modal-btn-cancel" style="padding:0.3rem 0.8rem;font-size:0.55rem" data-mid="'+m.id+'" data-mname="'+escHtml(m.icName||'')+'" onclick="deleteMember(this.dataset.mid,this.dataset.mname)">Smazat</button>';
+          return '<div class="manifest-row"><span class="mr-name">'+escHtml(m.icName||'—')+' <span style="color:var(--ivory-faint);font-size:0.7rem">@'+escHtml(m.discordUsername||'—')+'</span></span><span class="mr-dots"></span><span class="mr-val" style="display:flex;gap:0.8rem;align-items:center">'+badge+del+'</span></div>';
+        }).join('') || ledgerEmptyHTML('Žádní členové',true);
+        const dl=document.getElementById('mem-deleted');
+        dl.innerHTML = d.deleted.length ? '<div class="folio-rule tight"></div><div class="panel-list-label" style="font-family:var(--font-label);font-size:0.58rem;letter-spacing:0.2em;text-transform:uppercase;color:var(--brass);margin-bottom:0.8rem">Odstraněni (lze obnovit)</div>'+d.deleted.map(function(m){
+          return '<div class="manifest-row"><span class="mr-name">'+escHtml(m.icName||'—')+'</span><span class="mr-dots"></span><span class="mr-val"><button class="modal-btn-cancel" style="padding:0.3rem 0.8rem;font-size:0.55rem" data-mid="'+m.id+'" onclick="restoreMember(this.dataset.mid)">Obnovit</button></span></div>';
+        }).join('') : '';
+      }catch(e){ box.innerHTML='<div style="color:var(--ivory-faint)">Nelze načíst</div>'; }
+    }
+    async function deleteMember(id,name){
+      if(!confirm('Odstranit člena „'+name+'“ z webu? Zmizí ze seznamů a nebude se moci přihlásit (jde obnovit).')) return;
+      const r=await fetch('/api/admin/members/'+id+'/delete',{method:'POST'}); const d=await r.json();
+      if(d.ok){ showToast('Člen odstraněn'); loadMembersStatus(true); } else showToast(d.error||'Chyba',true);
+    }
+    async function deleteMissing(){
+      if(!MEM_MISSING.length) return;
+      if(!confirm('Odstranit z webu '+MEM_MISSING.length+' členů, kteří nejsou na Discordu?'+String.fromCharCode(10,10)+MEM_MISSING.map(function(m){return m.icName;}).join(', '))) return;
+      const r=await fetch('/api/admin/members/delete-missing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:MEM_MISSING.map(function(m){return m.id;})})});
+      const d=await r.json();
+      if(d.ok){ showToast('Odstraněno: '+d.removed+(d.skipped?' (přeskočeno '+d.skipped+')':'')); loadMembersStatus(true); } else showToast(d.error||'Chyba',true);
+    }
+    async function restoreMember(id){
+      const r=await fetch('/api/admin/members/'+id+'/restore',{method:'POST'}); const d=await r.json();
+      if(d.ok){ showToast('Člen obnoven'); loadMembersStatus(true); } else showToast(d.error||'Chyba',true);
+    }
+    window.loadMembersStatus=loadMembersStatus; window.deleteMember=deleteMember; window.deleteMissing=deleteMissing; window.restoreMember=restoreMember;
+    loadReserveAdmin();
+    loadMembersStatus(false);
     ` : ''}
   </script>
   </body></html>`;
@@ -1641,8 +2494,50 @@ function renderProfil(req, user, aliases) {
 // ── DISCORD MEMBERSHIP CHECK ──────────────────────────────────────────────────
 const DISCORD_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 
+// Přepočítá hodnost z aktuálních Discord rolí a uloží ji do session i do databáze.
+// Vrací { gone:true }, pokud Discord uživatele na serveru nevidí.
+async function refreshSessionRoles(req) {
+  const roles = await discord.getMemberRoles(req.session.discordId);
+  if (roles === null) return { gone: true };
+  const newLevel = levelFromRoleIds(roles);
+  if (roles.length && !roles.some(r => ROLE_ID_TO_KEY[r])) {
+    console.warn(`[ROLES] ${req.session.icName || req.session.discordUsername}: ${roles.length} Discord rolí, ale žádná není v roles.js / ROLE_ID_* — hodnost bude Member. ID rolí: ${roles.join(', ')}`);
+  }
+
+  if (req.session.realAccessLevel !== undefined && newLevel < req.session.realAccessLevel) {
+    const RANK_LABEL = { 1: 'Council', 2: 'Senior Member', 3: 'Member' };
+    const fromLabel = RANK_LABEL[req.session.realAccessLevel] || '—';
+    const toLabel   = RANK_LABEL[newLevel] || '—';
+    try { db.addPromotion(req.session.userId, req.session.realAccessLevel, newLevel, fromLabel, toLabel); } catch(e){}
+    try { await discord.notifyPovyseni(fromLabel, toLabel, req.session.icName || req.session.discordUsername, req.session.discordUsername); } catch(e){ console.error('[POVYSENI]', e.message); }
+  }
+
+  req.session.realAccessLevel = newLevel;
+  req.session.isAssociate = isAssociateOnly(roles);
+  try { db.setAccessLevel(req.session.userId, newLevel); } catch (e) {}
+  if (!req.session.viewAsLevel) req.session.accessLevel = newLevel;
+  try { req.session.department = getDepartmentForUser(req.session.userId); } catch (e) {}
+  req.session.discordCheckedAt = Date.now();
+  return { roles, newLevel };
+}
+
 async function requireDiscordMember(req, res, next) {
-  if (!req.session || !req.session.userId || !req.session.discordId) return next();
+  if (!req.session || !req.session.userId) return next();
+  if (isDeletedUserId(req.session.userId)) {
+    req.session.destroy(() => {});
+    if (req.path.startsWith('/api/')) return res.json({ ok: false, error: 'Tvůj účet byl odstraněn z webu' });
+    return res.redirect('/login?error=not_on_server');
+  }
+
+  // Starší sessiony (vzniklé před zavedením kontroly) nemají uložené discordId, takže se jim hodnost
+  // NIKDY neobnovovala a zůstala z dne přihlášení — doplníme ho z databáze.
+  if (!req.session.discordId) {
+    try {
+      const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.session.userId);
+      if (u && u.discord_id) req.session.discordId = u.discord_id;
+    } catch (e) {}
+    if (!req.session.discordId) return next();
+  }
 
   // Rychlé jednorázové doplnění oddělení pro session, která vznikla ještě
   // před zavedením oddělení (aby uživatel nemusel kvůli tomu dělat nový
@@ -1657,32 +2552,18 @@ async function requireDiscordMember(req, res, next) {
   if (now - lastCheck < DISCORD_CHECK_INTERVAL_MS) return next();
 
   try {
-    const roles = await discord.getMemberRoles(req.session.discordId);
-    if (roles === null) {
+    const r = await refreshSessionRoles(req);
+    if (r.gone) {
       req.session.destroy(() => {});
       const isApi = req.path.startsWith('/api/');
       if (isApi) return res.json({ ok: false, error: 'Přístup odepřen — nejsi evidován/a v systému organizace' });
       return res.redirect('/login?error=not_on_server');
     }
-    const newLevel = levelFromRoleIds(roles);
-
-    if (req.session.realAccessLevel !== undefined && newLevel < req.session.realAccessLevel) {
-      const RANK_LABEL = { 1: 'Council', 2: 'Senior Member', 3: 'Member' };
-      const fromLabel = RANK_LABEL[req.session.realAccessLevel] || '—';
-      const toLabel   = RANK_LABEL[newLevel] || '—';
-      try { db.addPromotion(req.session.userId, req.session.realAccessLevel, newLevel, fromLabel, toLabel); } catch(e){}
-      try { await discord.notifyPovyseni(fromLabel, toLabel, req.session.icName || req.session.discordUsername, req.session.discordUsername); } catch(e){ console.error('[POVYSENI]', e.message); }
-    }
-
-    req.session.realAccessLevel = newLevel;
-    req.session.isAssociate = isAssociateOnly(roles);
-    try { db.setAccessLevel(req.session.userId, newLevel); } catch (e) {}
-    if (!req.session.viewAsLevel) req.session.accessLevel = newLevel;
-    try { req.session.department = getDepartmentForUser(req.session.userId); } catch (e) {}
-    req.session.discordCheckedAt = now;
     return next();
   } catch (err) {
     console.error('[DISCORD CHECK]', err.message);
+    // zkusit znovu za ~30 s (dřív se zkoušelo při KAŽDÉM požadavku, což u výpadku Discordu jen zhoršovalo limity)
+    req.session.discordCheckedAt = now - DISCORD_CHECK_INTERVAL_MS + 30 * 1000;
     return next();
   }
 }
@@ -1714,6 +2595,7 @@ app.post('/api/view-as', requireAuth, (req, res) => {
   if (level === null || level === undefined) {
     req.session.viewAsLevel = null;
     req.session.viewAsDepartment = null;
+    req.session.viewAsScope = null;
   } else {
     const lvl = parseInt(level);
     if (![1,2,3].includes(lvl)) return res.json({ ok: false, error: 'Neplatná úroveň' });
@@ -2119,13 +3001,23 @@ app.post('/api/sklad/bulk', requireAuth, requireAccess('sklad'), async (req, res
     const polozka = (it.polozka || '').toString().trim();
     const qty = parseInt(it.mnozstvi);
     if (!inList(polozka, allowed)) return res.json({ ok: false, error: `Nepovolená položka: ${polozka}` });
-    if (!isQty(qty)) return res.json({ ok: false, error: `Neplatné množství u položky ${polozka}` });
+    if (!isQty(qty) && !(sekce === 'chemky' && qty > 0 && qty <= 5000)) return res.json({ ok: false, error: `Neplatné množství u položky ${polozka}` });
     let ucelSafe = null;
     if (sekce === 'zbrane' && it.ucel) {
       ucelSafe = sanitizeText(it.ucel);
       if (ucelSafe === null) return res.json({ ok: false, error: `Účel je příliš dlouhý u položky ${polozka}` });
     }
-    validated.push({ polozka, qty, kategorie: it.kategorie || null, ucel: ucelSafe });
+    let nakup = null;
+    if (sekce === 'chemky' && typUp === 'VKLAD' && it.cenaZdroj === 'vyrobni') {
+      const c = CHEMKY_CENY[polozka];
+      if (!c) return res.json({ ok: false, error: `${polozka} nemá cenu z varny — zadej vlastní` });
+      nakup = { castka: Math.round(c.cena * qty * 100) / 100, valuta: c.mena === 'sad' ? 'USD' : 'PESOS' };
+    } else if (sekce === 'chemky' && typUp === 'VKLAD' && it.cenaZdroj === 'vlastni') {
+      const castka = parseFloat(it.cenaVlastni), valuta = String(it.cenaVlastniMena || '').toUpperCase();
+      if (!isAmount(castka, 50_000_000) || !inEnum(valuta, VALUTY)) return res.json({ ok: false, error: `Neplatná cena u položky ${polozka}` });
+      nakup = { castka, valuta };
+    }
+    validated.push({ nakup, polozka, qty, kategorie: it.kategorie || null, ucel: ucelSafe });
   }
 
   const cas = sheets.timestamp();
@@ -2148,6 +3040,26 @@ app.post('/api/sklad/bulk', requireAuth, requireAccess('sklad'), async (req, res
   }
 
   const shrnuti = validated.map(v => `${v.polozka} (${v.qty} ks)`).join(', ');
+  // Jeden výdaj za každou měnu
+  const soucty = {};
+  validated.forEach(v => { if (v.nakup) soucty[v.nakup.valuta] = (soucty[v.nakup.valuta] || 0) + v.nakup.castka; });
+  let ucetChyba;
+  for (const [valuta, suma] of Object.entries(soucty)) {
+    const castka = Math.round(suma * 100) / 100;
+    const poznamka = `Hromadný nákup chemikálií — ${validated.filter(v => v.nakup?.valuta === valuta).map(v => `${v.polozka} ×${v.qty}`).join(', ')}`;
+    try {
+      await sheets.appendRow('Účetnictví', [cas, 'VÝDAJ', castka, valuta, poznamka, uzivatel]);
+    } catch (e) {
+      console.error('[BULK NÁKUP]', e.message);
+      ucetChyba = 'Sklad je zapsaný, ale odečet z účtu selhal — dopiš ho ručně.';
+      continue;
+    }
+    await discord.notifyUcet('VÝDAJ', castka, valuta, poznamka, uzivatel).catch(() => {});
+    broadcastSSE('ucetUpdate', { typ: 'VÝDAJ', castka, valuta, poznamka, uzivatel, cas });
+  }
+  const odpovez = res.json.bind(res);
+  res.json = d => odpovez(ucetChyba ? { ...d, ucetChyba } : d);
+
   await discord.notifyBulkSklad(sekce, typUp, validated, uzivatel);
   await discord.notifyAudit(cfg.sheet, uzivatel, discordUser, `${typUp} (HROMADNĚ ×${validated.length}) — ${shrnuti}`);
   broadcastSSE('skladUpdate', { sekce, typ: typUp, polozka: `${validated.length} položek`, qty: validated.reduce((a,v)=>a+v.qty,0), uzivatel, cas });
@@ -2344,7 +3256,8 @@ app.post('/api/weed-timers/remove', requireAuth, (req, res) => {
 
 // ── API — GARÁŽ ──
 app.get('/api/garage', requireAuth, (req, res) => {
-  const cars = loadGarage().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  let cars = loadGarage().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  if (req.session.scope === 'legal') cars = cars.filter(c => c.verejne === true);   // Legál vidí jen veřejné vozy
   res.json({ ok: true, cars });
 });
 
@@ -2382,6 +3295,7 @@ app.post('/api/garage', requireAuth, async (req, res) => {
     kupil,
     ucel: ucel || '',
     image: imagePath,
+    verejne: req.body.verejne === true,
     pridal: req.session.icName,
     createdAt: Date.now(),
     createdAtText: sheets.timestamp ? sheets.timestamp() : new Date().toLocaleString('cs-CZ'),
@@ -2419,6 +3333,7 @@ app.put('/api/garage/:id', requireAuth, async (req, res) => {
   car.cena = cenaNum;
   car.kupil = kupil || car.kupil;
   car.ucel = ucel || '';
+  if (req.body.verejne !== undefined) car.verejne = req.body.verejne === true;
   if (image) car.image = await saveGarageImage(image, car.image);
   else if (image === '') {
     if (car.image && car.image.startsWith('/garage-uploads/')) {
@@ -2480,7 +3395,7 @@ async function saveNemovitostImage(dataUrl) {
 
 app.get('/api/nemovitosti', requireAuth, (req, res) => {
   const all = loadNemovitosti().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  const visible = isVedeniSession(req) ? all : all.filter(n => n.viditelnost !== 'vedeni');
+  const visible = (isVedeniSession(req) && req.session.scope !== 'legal') ? all : all.filter(n => n.viditelnost !== 'vedeni');
   res.json({ ok: true, items: visible });
 });
 
@@ -2612,7 +3527,7 @@ app.get('/api/nastenska', requireAuth, requireAccess('nastenska'), async (req, r
       .filter(m => m.content || (m.embeds && m.embeds.length))
       .map(m => ({
         id: m.id,
-        author: m.author?.username || 'Albion',
+        author: m.author?.username || 'Caledonia',
         content: m.content || (m.embeds[0]?.description || ''),
         title: m.embeds?.[0]?.title || null,
         timestamp: m.timestamp,
@@ -2969,7 +3884,12 @@ app.get('/api/leaderboard', requireAuth, async (req, res) => {
 // ── API — TÝDENNÍ SOUHRN ──
 app.get('/api/weekly-summary', requireAuth, requireAccess('statistiky'), async (req, res) => {
   try {
-    const ucetRows = await sheets.getRows('Účetnictví').catch(() => []);
+    // Timeout: když Google Sheets neodpoví do 8 s, vrátíme chybu místo nekonečného čekání dashboardu.
+    const ucetRows = await Promise.race([
+      sheets.getRows('Účetnictví').catch(() => null),
+      new Promise(resolve => setTimeout(() => resolve(null), 8000)),
+    ]);
+    if (!ucetRows) return res.json({ ok: false, error: 'Google Sheets neodpovídá' });
     const now = Date.now(), WEEK = 7*86400000;
     let income=0, expense=0, ops=0;
     for (let i=1;i<ucetRows.length;i++){
@@ -2984,8 +3904,82 @@ app.get('/api/weekly-summary', requireAuth, requireAccess('statistiky'), async (
   } catch(e){ res.json({ ok:false }); }
 });
 
+// ── API — DENNÍ HLÁŠENÍ (souhrn z dat Blackbooku: finance, sklad, aktivita) ──
+app.get('/api/daily-brief', requireAuth, requireAccess('statistiky'), async (req, res) => {
+  const guard = (p, ms) => Promise.race([Promise.resolve(p).catch(() => null), new Promise(r => setTimeout(() => r(null), ms))]);
+  try {
+    const [ucetRows, ucet, sklad] = await Promise.all([
+      guard(sheets.getRows('Účetnictví'), 8000),
+      guard(sheets.getAccountingSummary(), 8000),
+      guard(buildSkladSummary(), 8000),
+    ]);
+    if (!ucetRows && !ucet && !sklad) return res.json({ ok: false, error: 'Google Sheets právě neodpovídá — data nejsou dostupná.' });
+
+    const lines = [];
+    const fmt = (n) => Math.round(n).toLocaleString('cs-CZ');
+    const DAY = 86400000, now = Date.now();
+
+    if (ucetRows) {
+      const parseTs = (s) => { const m = (s || '').toString().match(/(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4}),?\s*(\d{1,2}):(\d{2}):(\d{2})/); return m ? new Date(+m[3], +m[2]-1, +m[1], +m[4], +m[5], +m[6]).getTime() : 0; };
+      let inc = 0, exp = 0, ops = 0, prevNet = 0;
+      for (let i = 1; i < ucetRows.length; i++) {
+        const r = ucetRows[i]; if (!r || !r[0]) continue;
+        if ((r[3] || 'USD').toString().toUpperCase() !== 'USD') continue;
+        const ts = parseTs(r[0]); if (!ts) continue;
+        const age = now - ts;
+        const castka = parseFloat((r[2] || '0').toString().replace(',', '.')) || 0;
+        const sign = (r[1] || '').toString().toUpperCase() === 'PŘÍJEM' ? 1 : -1;
+        if (age <= 7 * DAY) { ops++; if (sign > 0) inc += castka; else exp += castka; }
+        else if (age <= 14 * DAY) prevNet += sign * castka;
+      }
+      const net = inc - exp;
+      let l = `Tento týden: ${ops} finančních pohybů, příjmy $${fmt(inc)}, výdaje $${fmt(exp)}, čistě ${net >= 0 ? '+' : '−'}$${fmt(Math.abs(net))}`;
+      if (prevNet !== 0) {
+        const ch = Math.round(((net - prevNet) / Math.abs(prevNet)) * 100);
+        l += ` (${ch >= 0 ? '↑' : '↓'} ${Math.abs(ch)} % oproti minulému týdnu)`;
+      }
+      lines.push(l + '.');
+    }
+    if (ucet) lines.push(`Pokladna: $${fmt(ucet.usd || 0)} a ₱${fmt(ucet.pesos || 0)}.`);
+
+    if (sklad) {
+      const prahy = loadThresholds();
+      const nizke = [];
+      ['zbrane', 'weed', 'drogy', 'chemky'].forEach(k => {
+        Object.entries(sklad[k] || {}).forEach(([item, q]) => { if (q > 0 && q < (prahy[k] || 0)) nizke.push(`${item} (${q} ks)`); });
+      });
+      lines.push(nizke.length ? `Dochází zásoby u ${nizke.length} položek: ${nizke.slice(0, 4).join(', ')}${nizke.length > 4 ? '…' : ''}.` : 'Sklad: žádná položka nehrozí vyprodáním.');
+    }
+
+    try {
+      const nev = loadNevyrizeneAkce().filter(r => !r.vyrizeno).length;
+      if (nev) lines.push(`Čeká na vyřízení ${nev} ${nev === 1 ? 'akce' : nev < 5 ? 'akce' : 'akcí'} (žlutý weed / vklady do kufru).`);
+    } catch (e) {}
+    try {
+      const users = db.prepare('SELECT * FROM users').all();
+      const neaktivni = users.filter(u => { const t = u.last_login_at ? new Date(u.last_login_at).getTime() : 0; return !t || (now - t) > 7 * DAY; }).length;
+      if (neaktivni) lines.push(`Neaktivních členů (bez přihlášení 7+ dní): ${neaktivni} z ${users.length}.`);
+    } catch (e) {}
+    try {
+      if (!reserveFundEnabled()) throw new Error('rf off');
+      const paid = new Set(loadReserveFund().filter(r => r.weekKey === getReserveWeekKey()).map(r => r.icName));
+      const dluzi = db.prepare('SELECT * FROM users').all().filter(u => u.ic_name && !u.is_associate && !paid.has(u.ic_name)).length;
+      if (dluzi) lines.push(`Reserve Fund tento týden ještě nezaplatilo ${dluzi} členů.`);
+    } catch (e) {}
+
+    res.json({ ok: true, lines });
+  } catch (e) {
+    console.error('[DAILY BRIEF]', e.message);
+    res.json({ ok: false, error: 'Souhrn se nepodařilo sestavit.' });
+  }
+});
+
 // ── API — EVELYN ASHCROFT ──
 app.get('/api/evelyn/brief', requireAuth, async (req, res) => {
+  if (req.session.scope === 'legal') {
+    return res.json({ ok: true, subject: `Vítej, ${req.session.icName || 'člene'}.`, lines: ['Tady najdeš Deník, veřejné vozy, veřejné nemovitosti a Rodokmen rodiny.'], tips: [],
+      actions: [{ label: 'Deník', href: '/denik' }, { label: 'Rodokmen', href: '/rodokmen' }, { label: 'Profil', href: '/profil' }] });
+  }
   const page = (req.query.page || 'home').toString();
   const accessLevel = req.session.accessLevel || 3;
   const hodina = new Date().getHours();
@@ -3048,14 +4042,14 @@ app.get('/api/evelyn/brief', requireAuth, async (req, res) => {
       } catch (e) {}
     }
 
-    if (page === 'home' && !req.session.isAssociate) {
+    if (page === 'home' && !req.session.isAssociate && reserveFundEnabled()) {
       try {
         const weekKey = getReserveWeekKey();
         const rfList = loadReserveFund();
         const paid = rfList.some(r => r.weekKey === weekKey && r.icName === req.session.icName);
         if (!paid) {
-          tips.push(`Ještě jsi nezaplatil/a a nepodepsal/a Reserve Fund za tento týden ($${getReserveFundAmount().toLocaleString('cs-CZ')}) — splatnost je do neděle.`);
-          actions.push({ label: 'Zaplatit Reserve Fund', href: '/sklad' });
+          tips.push(`Ještě jsi nezaplatil/a a nepodepsal/a odvod za tento týden ($${getReserveFundAmount().toLocaleString('cs-CZ')}) — splatnost je do neděle.`);
+          actions.push({ label: 'Zaplatit odvod', href: '/odvod' });
         }
       } catch (e) {}
     }
@@ -3111,7 +4105,8 @@ app.get('/api/me/session', requireAuth, (req, res) => {
   const accessLevel = req.session.accessLevel || 3;
   const pages = ['home','garaz','sklad','blackbook','profit-centrum','audit','statistiky','nastenska','hierarchy','kodex','lore','profil','galerie','karta','weed-sazeni'];
   const permissions = pages.filter(p => canAccess(accessLevel, p));
-  res.json({ ok: true, icName: req.session.icName, accessLevel, photo, permissions });
+  const legal = req.session.scope === 'legal';
+  res.json({ ok: true, icName: req.session.icName, accessLevel, isAssociate: !!req.session.isAssociate, scope: req.session.scope, photo, permissions: legal ? permissions.filter(p => ['home', 'garaz', 'profil'].includes(p)) : permissions });
 });
 
 app.get('/api/me/promotions/pending', requireAuth, (req, res) => {
@@ -3202,13 +4197,14 @@ app.get('/karta/:icName?', requireAuth, (req, res) => {
 app.get('/nabor', (req, res) => {
   res.send(`<!DOCTYPE html><html lang="cs"><head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Albion — Připoj se</title>
+  <title>Caledonia — Připoj se</title>
   ${require('./styles').baseStyles()}
   </head><body>
-  <main style="text-align:center;padding-top:5rem">
-    <img src="/logo.png" style="width:140px;margin-bottom:2rem;filter:drop-shadow(0 0 30px rgba(110,20,35,0.6))">
-    <h1 class="page-title" style="font-size:3.5rem">ALBION</h1>
-    <p class="page-sub" style="max-width:560px;margin:1rem auto 3rem">Organizace postavená na ambicích, loajalitě a důvěře. Nehledáme hlasité — hledáme schopné.</p>
+  <main style="text-align:center;padding-top:4rem">
+    <img src="/seal.png" alt="VassClair" style="width:200px;margin-bottom:1.6rem;filter:drop-shadow(0 0 34px rgba(110,140,45,0.45))">
+    <h1 class="page-title" style="font-size:3.5rem">CALEDONIA</h1>
+    <div class="page-label" style="margin-top:0.4rem">VassClair · spojení rodin Sinclair &amp; Vass</div>
+    <p class="page-sub" style="max-width:600px;margin:1.4rem auto 2.4rem">Caledonia vznikla spojením dvou rodin, Sinclair a Vass, které dnes nesou společné jméno VassClair. Stavíme na ambicích, loajalitě a důvěře. Nehledáme hlasité — hledáme schopné.</p>
     <div class="folio-footnote" style="text-align:left;max-width:600px;margin:0 auto 2rem">
       <strong>Poslání.</strong> Budovat dlouhodobý vliv v Los Santos skrze kontakty, důvěru a profesionalitu — ne násilí.
     </div>
@@ -3671,6 +4667,21 @@ app.get('/api/profit-centrum', requireAuth, requireAccess('profit-centrum'), asy
 // nikdy nebyl. Bereme nejnovější zprávu: 1. řádek = frekvence, zbytek (pokud
 // je) = platnost/poznámka. Pokud bot posílá jiný formát, dej vědět a
 // parsování doladím přesně na tvar zprávy.
+// Z textu zprávy bota vytáhne jen číslo frekvence (a krátké "Platí do …").
+function parseVysilacka(text) {
+  const out = { frekvence: null, platnost: '' };
+  const withoutTimes = text.replace(/\d{1,2}:\d{2}/g, ' ');
+  let m = withoutTimes.match(/frekvenc\w*\s*[:：]?[^0-9]{0,25}(\d{2,6}(?:[.,]\d{1,3})?)/i);
+  if (!m) {
+    const all = [...withoutTimes.matchAll(/\b(\d{3,6}(?:[.,]\d{1,3})?)\b/g)];
+    if (all.length) m = all[all.length - 1];
+  }
+  if (m) out.frekvence = m[1];
+  const v = text.match(/Plat[ií]\s+do\s+\**\s*([^*\n.]+)/i);
+  if (v) out.platnost = 'Platí do ' + v[1].trim();
+  return out;
+}
+
 app.get('/api/vysilacka/latest', requireAuth, async (req, res) => {
   if (!process.env.CHANNEL_VYSILACKA) {
     console.error('[VYSILACKA] Chybí env proměnná CHANNEL_VYSILACKA na Railway — bez ní se nemá odkud číst frekvence. Nastav ji na ID Discord kanálu, kam bot frekvenci píše.');
@@ -3683,13 +4694,24 @@ app.get('/api/vysilacka/latest', requireAuth, async (req, res) => {
       return res.json({ ok: true, frekvence: null });
     }
     const msg = messages[0];
-    if (!msg.content) {
-      console.error('[VYSILACKA] Poslední zpráva z kanálu se načetla, ale pole "content" je prázdné — typický příznak vypnutého "MESSAGE CONTENT INTENT" u bota. Zapni ho v Discord Developer Portal → tvoje aplikace → Bot → Privileged Gateway Intents → Message Content Intent, a ulož.');
+    // Bot může frekvenci posílat jako běžnou zprávu NEBO jako embed — čteme obojí.
+    let text = msg.content || '';
+    if (!text && Array.isArray(msg.embeds) && msg.embeds.length) {
+      const e = msg.embeds[0];
+      text = [e.title, e.description, ...(e.fields || []).map(f => `${f.name}: ${f.value}`)].filter(Boolean).join('\n');
+    }
+    if (!text) {
+      console.error('[VYSILACKA] Poslední zpráva nemá ani "content", ani použitelný embed — typický příznak vypnutého "MESSAGE CONTENT INTENT" u bota. Zapni ho v Discord Developer Portal → tvoje aplikace → Bot → Privileged Gateway Intents → Message Content Intent, a ulož.');
       return res.json({ ok: true, frekvence: null });
     }
-    const lines = (msg.content || '').split('\n').map(l => l.trim()).filter(Boolean);
-    const frekvence = lines[0] || null;
-    const platnost = lines.slice(1).join(' · ') || (msg.timestamp ? `Aktualizováno ${new Date(msg.timestamp).toLocaleString('cs-CZ')}` : '');
+    // Zobrazujeme JEN vygenerované číslo frekvence (ne celou zprávu bota).
+    const parsed = parseVysilacka(text);
+    if (!parsed.frekvence) {
+      console.error('[VYSILACKA] Ve zprávě se nepodařilo najít číslo frekvence:', text.slice(0, 300));
+      return res.json({ ok: true, frekvence: null });
+    }
+    const frekvence = parsed.frekvence;
+    const platnost = parsed.platnost || '';
     res.json({ ok: true, frekvence, platnost });
   } catch (e) {
     console.error('[VYSILACKA]', e.message);
@@ -3832,6 +4854,7 @@ app.get('/api/me/history', requireAuth, async (req, res) => {
 });
 
 app.get('/home', requireAuth, async (req, res) => {
+  if (req.session.scope === 'legal') return res.send(renderLegalHome(req));
   try {
     const [zbrane, weed, drogy, chemky, ucet, recentUcet, recentZbrane, recentWeed, recentDrogy, recentChemky] = await Promise.all([
       sheets.getStockSummary('Zbraně').catch(() => ({})),
@@ -3874,6 +4897,7 @@ app.get('/audit', requireAuth, requireAccess('audit'), (req, res) => res.send(re
 app.get('/statistiky', requireAuth, requireAccess('statistiky'), (req, res) => res.send(renderStatistiky(req)));
 app.get('/lore', requireAuth, (req, res) => res.send(renderLore(req)));
 app.get('/hierarchy', requireAuth, (req, res) => res.send(renderHierarchy(req)));
+app.get('/rodokmen', requireAuth, (req, res) => res.send(renderRodokmen(req)));
 app.get('/prehled', requireAuth, (req, res) => res.send(renderPrehled(req)));
 app.get('/vyznamenani', requireAuth, (req, res) => res.send(renderVyznamenani(req)));
 app.get('/audit-me', requireAuth, (req, res) => res.send(renderAuditMe(req)));
@@ -3941,6 +4965,12 @@ function gcOrphanedUploads() {
     });
   } catch (e) {}
   try {
+    const rodFiles = new Set(loadRodokmen().persons.map(p => p.foto && path.basename(p.foto)).filter(Boolean));
+    fs.readdirSync(RODOKMEN_UPLOADS_DIR).forEach(f => {
+      if (!rodFiles.has(f)) { try { fs.unlinkSync(path.join(RODOKMEN_UPLOADS_DIR, f)); console.log('[GC] Smazán osamocený rodokmen upload:', f); } catch (e) {} }
+    });
+  } catch (e) {}
+  try {
     const bazarFiles = new Set(loadBazar().map(i => i.image && path.basename(i.image)).filter(Boolean));
     fs.readdirSync(BAZAR_UPLOADS_DIR).forEach(f => {
       if (!bazarFiles.has(f)) { try { fs.unlinkSync(path.join(BAZAR_UPLOADS_DIR, f)); console.log('[GC] Smazán osamocený bazar upload:', f); } catch (e) {} }
@@ -3961,24 +4991,30 @@ const RESERVE_FUND_CONFIG_FILE = path.join(DATA_DIR, 'reserve-fund-config.json')
 const RESERVE_FUND_AMOUNT_DEFAULT = 5000;
 function loadReserveFundConfig() {
   try {
-    if (!fs.existsSync(RESERVE_FUND_CONFIG_FILE)) return { amount: RESERVE_FUND_AMOUNT_DEFAULT };
+    if (!fs.existsSync(RESERVE_FUND_CONFIG_FILE)) return { amount: RESERVE_FUND_AMOUNT_DEFAULT, enabled: true };
     const d = JSON.parse(fs.readFileSync(RESERVE_FUND_CONFIG_FILE, 'utf8'));
-    return { amount: Number.isFinite(d.amount) && d.amount > 0 ? d.amount : RESERVE_FUND_AMOUNT_DEFAULT };
-  } catch { return { amount: RESERVE_FUND_AMOUNT_DEFAULT }; }
+    return { amount: Number.isFinite(d.amount) && d.amount > 0 ? d.amount : RESERVE_FUND_AMOUNT_DEFAULT, enabled: d.enabled !== false };
+  } catch { return { amount: RESERVE_FUND_AMOUNT_DEFAULT, enabled: true }; }
 }
 function saveReserveFundConfig(cfg) { try { writeJsonAtomic(RESERVE_FUND_CONFIG_FILE, cfg); } catch (e) { console.error('[RESERVE FUND CONFIG]', e.message); } }
 function getReserveFundAmount() { return loadReserveFundConfig().amount; }
+function reserveFundEnabled() { return loadReserveFundConfig().enabled; }
 
 app.get('/api/reserve-fund/config', requireAuth, (req, res) => {
-  res.json({ ok: true, amount: getReserveFundAmount() });
+  res.json({ ok: true, amount: getReserveFundAmount(), enabled: reserveFundEnabled() });
 });
 app.put('/api/reserve-fund/config', requireAuth, requireAccess('audit'), (req, res) => {
   if (req.session.accessLevel !== 1) return res.status(403).json({ ok: false, error: 'Výši Reserve Fondu smí měnit jen Founder/Council' });
-  const amount = parseInt(req.body.amount);
-  if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) return res.json({ ok: false, error: 'Neplatná částka (1–100 000)' });
-  saveReserveFundConfig({ amount });
-  broadcastSSE('reserveFundConfigUpdate', { amount });
-  res.json({ ok: true, amount });
+  const cfg = loadReserveFundConfig();
+  if (req.body.amount !== undefined) {
+    const amount = parseInt(req.body.amount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) return res.json({ ok: false, error: 'Neplatná částka (1–100 000)' });
+    cfg.amount = amount;
+  }
+  if (req.body.enabled !== undefined) cfg.enabled = req.body.enabled === true || req.body.enabled === 'true';
+  saveReserveFundConfig(cfg);
+  broadcastSSE('reserveFundConfigUpdate', { amount: cfg.amount, enabled: cfg.enabled });
+  res.json({ ok: true, amount: cfg.amount, enabled: cfg.enabled });
 });
 
 // Vrátí datum (YYYY-MM-DD) nejbližší neděle TOHOTO týdne
@@ -4009,13 +5045,47 @@ function loadReserveFund() {
 }
 function saveReserveFund(list) { try { writeJsonAtomic(RESERVE_FUND_FILE, list); } catch (e) { console.error('[RESERVE FUND]', e.message); } }
 
+app.get('/odvod', requireAuth, (req, res) => {
+  const { baseStyles } = require('./styles');
+  const { renderNav } = require('./nav');
+  res.send(`<!DOCTYPE html><html lang="cs"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Odvod</title>${baseStyles()}</head><body>
+  ${renderNav(req, 'odvod')}
+  <main><h1 class="page-title">Odvod</h1><p class="page-sub">Týdenní příspěvek na rodinný účet.</p>
+  <div class="card odvod-hero"><div id="castka" class="odvod-sum">…</div><p id="stav"></p><button id="pay" class="odvod-btn" hidden>Zaplatit a podepsat</button></div>
+  <div class="card"><div class="card-header"><span class="card-title">Tento týden</span><span class="card-badge" id="pocet"></span></div><div id="lide"></div></div></main>
+  <script>(()=>{
+  const $=id=>document.getElementById(id), usd=n=>Number(n||0).toLocaleString('cs-CZ')+' $';
+  async function load(){
+    try{
+      const d=await (await fetch('/api/reserve-fund',{cache:'no-store'})).json();
+      $('castka').textContent=usd(d.amount);
+      $('stav').textContent=(d.enabled===false?'Odvod je teď vypnutý.':d.exempt?'Odvod se tě netýká.':d.paidByMe?'Tento týden máš zaplaceno.':'Tento týden ještě nemáš zaplaceno.')+' Na rodinném účtu: '+usd(d.ucetReserve?.usd);
+      $('pay').hidden=d.enabled===false||d.exempt||d.paidByMe;
+      $('pocet').textContent=d.paidCount+' z '+d.totalCount;
+      $('lide').replaceChildren(...d.members.map(m=>{const r=document.createElement('div');r.className='odvod-row'+(m.paid?' ok':'');const a=document.createElement('span'),b=document.createElement('span');a.textContent=m.icName;b.textContent=m.paid?'Zaplaceno':'Dluží';r.append(a,b);return r;}));
+    }catch(e){$('stav').textContent='Data se nepodařilo načíst, obnov stránku.';}
+  }
+  $('pay').onclick=async()=>{
+    $('pay').disabled=true;
+    try{const d=await (await fetch('/api/reserve-fund/pay',{method:'POST'})).json();await load();if(!d.ok)$('stav').textContent=d.error;}
+    catch(e){$('stav').textContent='Platbu se nepodařilo odeslat.';}
+    $('pay').disabled=false;
+  };
+  load();})();</script></body></html>`);
+});
+
 app.get('/api/reserve-fund', requireAuth, async (req, res) => {
   const weekKey = getReserveWeekKey();
+  if (!reserveFundEnabled()) {
+    // Reserve Fund je vypnutý: nikdo nic neplatí, nikdo nemá dluh
+    const ucetOff = await sheets.getAccountingSummary(RESERVE_FUND_SHEET_NAME).catch(() => ({ usd: 0, pesos: 0 }));
+    return res.json({ ok: true, enabled: false, weekKey, amount: getReserveFundAmount(), exempt: true, paidByMe: true, members: [], paidCount: 0, totalCount: 0, ucetReserve: ucetOff });
+  }
   const list = loadReserveFund();
   const entriesThisWeek = list.filter(r => r.weekKey === weekKey);
   const paidSet = new Set(entriesThisWeek.map(r => r.icName));
   const allUsers = db.prepare('SELECT * FROM users').all();
-  const members = allUsers.filter(u => u.ic_name && !u.is_associate).map(u => ({ icName: u.ic_name, paid: paidSet.has(u.ic_name) }))
+  const members = allUsers.filter(u => u.ic_name && !u.is_associate && scopeFor(u.id, u.access_level || 3) === req.session.scope).map(u => ({ icName: u.ic_name, paid: paidSet.has(u.ic_name) }))
     .sort((a, b) => Number(a.paid) - Number(b.paid) || a.icName.localeCompare(b.icName, 'cs'));
   const ucetReserve = await sheets.getAccountingSummary(RESERVE_FUND_SHEET_NAME).catch(() => ({ usd: 0, pesos: 0 }));
   res.json({
@@ -4032,10 +5102,11 @@ app.get('/api/reserve-fund', requireAuth, async (req, res) => {
 });
 
 app.post('/api/reserve-fund/pay', requireAuth, async (req, res) => {
+  if (!reserveFundEnabled()) return res.json({ ok: false, error: 'Odvod je momentálně vypnutý — nic se neplatí.' });
   const weekKey = getReserveWeekKey();
   const list = loadReserveFund();
   if (list.some(r => r.weekKey === weekKey && r.icName === req.session.icName)) {
-    return res.json({ ok: false, error: 'Za tento týden jsi Reserve Fund už zaplatil/a a podepsal/a.' });
+    return res.json({ ok: false, error: 'Za tento týden jsi odvod už zaplatil/a a podepsal/a.' });
   }
 
   const uzivatel = req.session.icName;
@@ -4137,6 +5208,7 @@ function saveLastReserveAlertWeek(week) { try { writeJsonAtomic(RESERVE_FUND_ALE
 
 function checkReserveFundAfterWeekend() {
   try {
+    if (!reserveFundEnabled()) return;
     const now = new Date();
     if (now.getDay() === 0) return;
     const lastSundayKey = getReserveWeekKey(new Date(now.getTime() - 86400000));

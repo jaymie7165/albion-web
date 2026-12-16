@@ -43,7 +43,7 @@ function baseStyles() {
     <meta name="theme-color" content="#070A04">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,500;1,600&family=Raleway:wght@300;400;500;600;700&family=Space+Mono:ital,wght@0,400;0,700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,500;1,600&family=Raleway:wght@300;400;500;600;700&family=Space+Mono:ital,wght@0,400;0,700&display=swap" rel="stylesheet">
     <style>
       *{margin:0;padding:0;box-sizing:border-box}
 
@@ -762,19 +762,18 @@ function baseStyles() {
       .report-section.active{display:block;animation:fadeReveal 0.3s ease-out 1}
 
       /* ── v9: rodinný salon. Caledonia = lesní zeleň, Obsidian = kůže a mahagon ── */
-      @import url('https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&display=swap');
       :root,body,body:not(.light){
         --font-display:'EB Garamond',Georgia,serif!important;--font-body:'EB Garamond',Georgia,serif!important;
         --font-label:'EB Garamond',Georgia,serif!important;--font-mono:'EB Garamond',Georgia,serif!important;
       }
-      :root:has(body:not(.light)),body:not(.light){
+      body:not(.light){--bg:var(--noir);--bg-soft:var(--panel);--bg-card:var(--panel2);--bg-card2:var(--panel3);--seal:var(--oxblood);--gold:var(--brass);--text:var(--ivory);--text-dim:var(--ivory-dim);--text-muted:var(--ivory-faint);
         --noir:#0B0D0B!important;--panel:#0F1612!important;--panel2:#131B16!important;--panel3:#1A241D!important;--panel4:#232F26!important;
         --oxblood:#2F4A38!important;--oxblood-bright:#D4AF78!important;--oxblood-faint:rgba(212,175,120,.11)!important;
-        --brass:#B8915A!important;--brass-bright:#DDBB86!important;--ivory:#EFE6D6!important;--ivory-dim:#CBBFAB!important;--ivory-faint:#948872!important;
+        --brass:#B8915A!important;--brass-bright:#DDBB86!important;--ivory:#EFE6D6!important;--ivory-dim:#CBBFAB!important;--ivory-faint:#B0A38B!important;
         --border:rgba(184,145,90,.28)!important;--border-hover:rgba(221,187,134,.65)!important;--border-brass:rgba(184,145,90,.45)!important;
         --radius-sm:3px!important;--radius:6px!important;--radius-lg:8px!important;--hero:url('/hero-legal.jpg');
       }
-      :root:has(body[data-scope=illegal]:not(.light)),body[data-scope=illegal]:not(.light){
+      body[data-scope=illegal]:not(.light){
         --panel:#17100D!important;--panel2:#1C1310!important;--panel3:#261A15!important;--panel4:#31221B!important;
         --oxblood:#5A1F1C!important;--hero:url('/hero-illegal.jpg');
       }
@@ -820,6 +819,24 @@ function baseStyles() {
       body .car-name,body .nem-name{font:500 1.7rem/1.15 var(--font-display);color:var(--ivory)}
       body .car-price,body .nem-price{font-size:1.45rem;color:var(--brass-bright);border-top:1px solid var(--border);padding-top:.6rem;margin-top:.6rem}
       body .car-plate,body .nem-postal{display:inline-block;border:1px solid var(--border-brass);padding:.1rem .7rem;letter-spacing:.12em;background:var(--noir)}
+
+      /* výkon a čitelnost */
+      html body{animation:none;font-size:17.5px}
+      body::after{display:none!important}
+      body *{backdrop-filter:none!important}
+      body .nem-postal,body .car-plate{color:#F3E7CF!important;background:#000!important;opacity:1}
+
+      /* úvodní stránka podle předlohy */
+      body .dash-hero,body .salon-hero{min-height:380px;border:1px solid var(--border-brass);border-radius:var(--radius);background:linear-gradient(90deg,rgba(8,9,8,.92) 20%,rgba(8,9,8,.2)),var(--hero) center/cover,linear-gradient(120deg,var(--panel),var(--panel4))}
+      body .salon-hero{display:flex;flex-direction:column;justify-content:center;padding:2.5rem}
+      .salon-hero h1{font:400 clamp(2.6rem,5vw,4.4rem)/1.05 var(--font-display);max-width:12ch}
+      .salon-hero p{font-style:italic;font-size:1.2rem;margin-top:1.2rem;color:var(--ivory-dim)}
+      .salon-staty,.salon-dlazdice{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1rem;margin-top:1rem}
+      .salon-staty div{border:1px solid var(--border-brass);background:var(--panel2);padding:1.1rem 1.4rem;color:var(--ivory-dim)}
+      .salon-staty b{display:block;font-weight:500;font-size:1.9rem;color:var(--ivory)}
+      .salon-dlazdice a{display:flex;flex-direction:column;justify-content:flex-end;min-height:200px;padding:1.2rem;text-decoration:none;border:1px solid var(--border-brass);color:var(--ivory);font-size:1.45rem;background:radial-gradient(circle at 70% 20%,var(--panel4),var(--noir) 75%)}
+      .salon-dlazdice a:hover{border-color:var(--brass-bright)}
+      .salon-dlazdice small{font-size:.95rem;color:var(--ivory-faint)}
     </style>
     <script>document.addEventListener('DOMContentLoaded',()=>{
       const mark=()=>document.querySelectorAll('.typ-btn').forEach(b=>{
@@ -857,4 +874,18 @@ function baseStyles() {
   `;
 }
 
-module.exports = { baseStyles, ledgerEmpty };
+// Statistiky a dlaždice na úvodní stránce (obě sekce)
+function rodinnyPrehled(dlazdice) {
+  return `<div class="salon-staty">
+    <div>Rodinný účet<b id="s-ucet">…</b></div><div>Nemovitosti<b id="s-nem">…</b></div><div>Vozy v garáži<b id="s-car">…</b></div></div>
+  <div class="salon-dlazdice">${dlazdice.map(d => `<a href="${d[0]}">${d[1]}<small>${d[2]}</small></a>`).join('')}</div>
+  <script>(()=>{
+    const nacti=(url,id,fn)=>fetch(url).then(r=>r.json()).then(d=>{document.getElementById(id).textContent=fn(d);}).catch(()=>{document.getElementById(id).textContent='—';});
+    const pocet=d=>(Array.isArray(d)?d:Object.values(d).find(Array.isArray)).length;
+    nacti('/api/reserve-fund','s-ucet',d=>Number(d.ucetReserve.usd).toLocaleString('cs-CZ')+' $');
+    nacti('/api/nemovitosti','s-nem',pocet);
+    nacti('/api/garage','s-car',pocet);
+  })();</script>`;
+}
+
+module.exports = { baseStyles, ledgerEmpty, rodinnyPrehled };
