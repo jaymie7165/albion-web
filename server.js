@@ -156,6 +156,25 @@ app.use(requireDiscordMember);
 app.use(applyViewAs);
 app.use(applyScope);
 app.use(scopeGate);
+// Vzhled podle sekce: Caledonia (legal) / Obsidian (illegal)
+app.use((req, res, next) => {
+  const send = res.send.bind(res);
+  res.send = body => send(typeof body === 'string' && req.session?.userId
+    ? body.replace(/<body(?=[\s>])/, `<body data-scope="${req.session.scope === 'illegal' ? 'illegal' : 'legal'}"`) : body);
+  next();
+});
+CONFIG.weedOdrudy.forEach(o => { CONFIG.weedCeny[o] = { vyroba: 100, ...CONFIG.weedCeny[o], prodej: 150 }; });
+METH_RECIPE.yieldPerBatch = 32;
+const PEVNE_CENY = [['Extáze — sáček', '800$'], ['Metamfetamin — sáček', '1200$']];
+function sPevnymiCenami(cenik) {
+  const c = JSON.parse(JSON.stringify(cenik));
+  const sekce = (c.categories || []).find(x => x.id === 'vyroba');
+  if (sekce) PEVNE_CENY.forEach(([label, cena]) => {
+    const r = sekce.rows.find(x => x.label === label);
+    if (r) r.cena = cena; else sekce.rows.push({ label, cena });
+  });
+  return c;
+}
 
 const kodexStore = makeStore(DATA_DIR, 'content-kodex.json', []);
 const loreStore  = makeStore(DATA_DIR, 'content-lore.json', []);
@@ -253,13 +272,13 @@ function applyScope(req, res, next) {
 }
 
 // Co smí vidět / volat Legál. Founder/Council (skutečná úroveň 1) bránou prochází vždy, aby šel Legál/Nelegál kdykoli změnit.
-const LEGAL_PAGES = new Set(['/', '/home', '/denik', '/garaz', '/nemovitosti', '/rodokmen', '/profil', '/logout']);
+const LEGAL_PAGES = new Set(['/', '/home', '/denik', '/garaz', '/nemovitosti', '/rodokmen', '/profil', '/logout', '/odvod']);
 const LEGAL_PREFIX = ['/garage-uploads/', '/nemovitosti-uploads/', '/rodokmen-uploads/', '/card-uploads/', '/gallery-uploads/'];
 function legalAllowed(req) {
   const p = req.path, m = req.method;
   if (LEGAL_PAGES.has(p)) return true;
   if (LEGAL_PREFIX.some(x => p.startsWith(x))) return true;
-  if (p.startsWith('/api/notes')) return true;                                   // Deník
+  if (p.startsWith('/api/notes') || p.startsWith('/api/reserve-fund')) return true;                                   // Deník
   if (p === '/api/events' || p === '/api/online-members' || p === '/api/search' || p === '/api/ic-names' || p === '/api/season' || p === '/api/evelyn/brief') return m === 'GET';
   if (p === '/api/garage' || p === '/api/nemovitosti' || p === '/api/rodokmen') return m === 'GET';
   if (p.startsWith('/api/me/')) return p !== '/api/me/history' && p !== '/api/me/export';
@@ -286,6 +305,7 @@ function renderLegalHome(req) {
   const { baseStyles } = require('./styles');
   const { renderNav } = require('./nav');
   const tiles = [
+    ['/odvod', 'Odvod', 'Týdenní příspěvek na rodinný účet.'],
     ['/denik', 'Deník', 'Tvůj osobní poznámkový blok.'],
     ['/garaz', 'Garáž', 'Veřejné vozy rodiny.'],
     ['/nemovitosti', 'Nemovitosti', 'Veřejné nemovitosti rodiny.'],
@@ -1260,8 +1280,8 @@ const CENIK_DEFAULT = {
 };
 function loadCenik() {
   try {
-    if (!fs.existsSync(CENIK_FILE)) return CENIK_DEFAULT;
-    return JSON.parse(fs.readFileSync(CENIK_FILE, 'utf8')) || CENIK_DEFAULT;
+    if (!fs.existsSync(CENIK_FILE)) return sPevnymiCenami(CENIK_DEFAULT);
+    return sPevnymiCenami(JSON.parse(fs.readFileSync(CENIK_FILE, 'utf8')) || CENIK_DEFAULT);
   } catch { return CENIK_DEFAULT; }
 }
 function saveCenik(data) {
@@ -2990,7 +3010,17 @@ app.post('/api/sklad/bulk', requireAuth, requireAccess('sklad'), async (req, res
       ucelSafe = sanitizeText(it.ucel);
       if (ucelSafe === null) return res.json({ ok: false, error: `Účel je příliš dlouhý u položky ${polozka}` });
     }
-    validated.push({ polozka, qty, kategorie: it.kategorie || null, ucel: ucelSafe });
+    let nakup = null;
+    if (sekce === 'chemky' && typUp === 'VKLAD' && it.cenaZdroj === 'vyrobni') {
+      const c = CHEMKY_CENY[polozka];
+      if (!c) return res.json({ ok: false, error: `${polozka} nemá cenu z varny — zadej vlastní` });
+      nakup = { castka: Math.round(c.cena * qty * 100) / 100, valuta: c.mena === 'sad' ? 'USD' : 'PESOS' };
+    } else if (sekce === 'chemky' && typUp === 'VKLAD' && it.cenaZdroj === 'vlastni') {
+      const castka = parseFloat(it.cenaVlastni), valuta = String(it.cenaVlastniMena || '').toUpperCase();
+      if (!isAmount(castka, 50_000_000) || !inEnum(valuta, VALUTY)) return res.json({ ok: false, error: `Neplatná cena u položky ${polozka}` });
+      nakup = { castka, valuta };
+    }
+    validated.push({ nakup, polozka, qty, kategorie: it.kategorie || null, ucel: ucelSafe });
   }
 
   const cas = sheets.timestamp();
@@ -3013,6 +3043,26 @@ app.post('/api/sklad/bulk', requireAuth, requireAccess('sklad'), async (req, res
   }
 
   const shrnuti = validated.map(v => `${v.polozka} (${v.qty} ks)`).join(', ');
+  // Jeden výdaj za každou měnu
+  const soucty = {};
+  validated.forEach(v => { if (v.nakup) soucty[v.nakup.valuta] = (soucty[v.nakup.valuta] || 0) + v.nakup.castka; });
+  let ucetChyba;
+  for (const [valuta, suma] of Object.entries(soucty)) {
+    const castka = Math.round(suma * 100) / 100;
+    const poznamka = `Hromadný nákup chemikálií — ${validated.filter(v => v.nakup?.valuta === valuta).map(v => `${v.polozka} ×${v.qty}`).join(', ')}`;
+    try {
+      await sheets.appendRow('Účetnictví', [cas, 'VÝDAJ', castka, valuta, poznamka, uzivatel]);
+    } catch (e) {
+      console.error('[BULK NÁKUP]', e.message);
+      ucetChyba = 'Sklad je zapsaný, ale odečet z účtu selhal — dopiš ho ručně.';
+      continue;
+    }
+    await discord.notifyUcet('VÝDAJ', castka, valuta, poznamka, uzivatel).catch(() => {});
+    broadcastSSE('ucetUpdate', { typ: 'VÝDAJ', castka, valuta, poznamka, uzivatel, cas });
+  }
+  const odpovez = res.json.bind(res);
+  res.json = d => odpovez(ucetChyba ? { ...d, ucetChyba } : d);
+
   await discord.notifyBulkSklad(sekce, typUp, validated, uzivatel);
   await discord.notifyAudit(cfg.sheet, uzivatel, discordUser, `${typUp} (HROMADNĚ ×${validated.length}) — ${shrnuti}`);
   broadcastSSE('skladUpdate', { sekce, typ: typUp, polozka: `${validated.length} položek`, qty: validated.reduce((a,v)=>a+v.qty,0), uzivatel, cas });
@@ -4001,8 +4051,8 @@ app.get('/api/evelyn/brief', requireAuth, async (req, res) => {
         const rfList = loadReserveFund();
         const paid = rfList.some(r => r.weekKey === weekKey && r.icName === req.session.icName);
         if (!paid) {
-          tips.push(`Ještě jsi nezaplatil/a a nepodepsal/a Reserve Fund za tento týden ($${getReserveFundAmount().toLocaleString('cs-CZ')}) — splatnost je do neděle.`);
-          actions.push({ label: 'Zaplatit Reserve Fund', href: '/sklad' });
+          tips.push(`Ještě jsi nezaplatil/a a nepodepsal/a odvod za tento týden ($${getReserveFundAmount().toLocaleString('cs-CZ')}) — splatnost je do neděle.`);
+          actions.push({ label: 'Zaplatit odvod', href: '/odvod' });
         }
       } catch (e) {}
     }
@@ -4998,6 +5048,35 @@ function loadReserveFund() {
 }
 function saveReserveFund(list) { try { writeJsonAtomic(RESERVE_FUND_FILE, list); } catch (e) { console.error('[RESERVE FUND]', e.message); } }
 
+app.get('/odvod', requireAuth, (req, res) => {
+  const { baseStyles } = require('./styles');
+  const { renderNav } = require('./nav');
+  res.send(`<!DOCTYPE html><html lang="cs"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Odvod</title>${baseStyles()}</head><body>
+  ${renderNav(req, 'odvod')}
+  <main><h1 class="page-title">Odvod</h1><p class="page-sub">Týdenní příspěvek na rodinný účet.</p>
+  <div class="card odvod-hero"><div id="castka" class="odvod-sum">…</div><p id="stav"></p><button id="pay" class="odvod-btn" hidden>Zaplatit a podepsat</button></div>
+  <div class="card"><div class="card-header"><span class="card-title">Tento týden</span><span class="card-badge" id="pocet"></span></div><div id="lide"></div></div></main>
+  <script>(()=>{
+  const $=id=>document.getElementById(id), usd=n=>Number(n||0).toLocaleString('cs-CZ')+' $';
+  async function load(){
+    try{
+      const d=await (await fetch('/api/reserve-fund',{cache:'no-store'})).json();
+      $('castka').textContent=usd(d.amount);
+      $('stav').textContent=(d.enabled===false?'Odvod je teď vypnutý.':d.exempt?'Odvod se tě netýká.':d.paidByMe?'Tento týden máš zaplaceno.':'Tento týden ještě nemáš zaplaceno.')+' Na rodinném účtu: '+usd(d.ucetReserve?.usd);
+      $('pay').hidden=d.enabled===false||d.exempt||d.paidByMe;
+      $('pocet').textContent=d.paidCount+' z '+d.totalCount;
+      $('lide').replaceChildren(...d.members.map(m=>{const r=document.createElement('div');r.className='odvod-row'+(m.paid?' ok':'');const a=document.createElement('span'),b=document.createElement('span');a.textContent=m.icName;b.textContent=m.paid?'Zaplaceno':'Dluží';r.append(a,b);return r;}));
+    }catch(e){$('stav').textContent='Data se nepodařilo načíst, obnov stránku.';}
+  }
+  $('pay').onclick=async()=>{
+    $('pay').disabled=true;
+    try{const d=await (await fetch('/api/reserve-fund/pay',{method:'POST'})).json();await load();if(!d.ok)$('stav').textContent=d.error;}
+    catch(e){$('stav').textContent='Platbu se nepodařilo odeslat.';}
+    $('pay').disabled=false;
+  };
+  load();})();</script></body></html>`);
+});
+
 app.get('/api/reserve-fund', requireAuth, async (req, res) => {
   const weekKey = getReserveWeekKey();
   if (!reserveFundEnabled()) {
@@ -5009,7 +5088,7 @@ app.get('/api/reserve-fund', requireAuth, async (req, res) => {
   const entriesThisWeek = list.filter(r => r.weekKey === weekKey);
   const paidSet = new Set(entriesThisWeek.map(r => r.icName));
   const allUsers = db.prepare('SELECT * FROM users').all();
-  const members = allUsers.filter(u => u.ic_name && !u.is_associate).map(u => ({ icName: u.ic_name, paid: paidSet.has(u.ic_name) }))
+  const members = allUsers.filter(u => u.ic_name && !u.is_associate && scopeFor(u.id, u.access_level || 3) === req.session.scope).map(u => ({ icName: u.ic_name, paid: paidSet.has(u.ic_name) }))
     .sort((a, b) => Number(a.paid) - Number(b.paid) || a.icName.localeCompare(b.icName, 'cs'));
   const ucetReserve = await sheets.getAccountingSummary(RESERVE_FUND_SHEET_NAME).catch(() => ({ usd: 0, pesos: 0 }));
   res.json({
@@ -5026,11 +5105,11 @@ app.get('/api/reserve-fund', requireAuth, async (req, res) => {
 });
 
 app.post('/api/reserve-fund/pay', requireAuth, async (req, res) => {
-  if (!reserveFundEnabled()) return res.json({ ok: false, error: 'Reserve Fund je momentálně vypnutý — nic se neplatí.' });
+  if (!reserveFundEnabled()) return res.json({ ok: false, error: 'Odvod je momentálně vypnutý — nic se neplatí.' });
   const weekKey = getReserveWeekKey();
   const list = loadReserveFund();
   if (list.some(r => r.weekKey === weekKey && r.icName === req.session.icName)) {
-    return res.json({ ok: false, error: 'Za tento týden jsi Reserve Fund už zaplatil/a a podepsal/a.' });
+    return res.json({ ok: false, error: 'Za tento týden jsi odvod už zaplatil/a a podepsal/a.' });
   }
 
   const uzivatel = req.session.icName;

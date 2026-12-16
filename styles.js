@@ -760,6 +760,37 @@ function baseStyles() {
       .report-nav-item.active{color:var(--brass-bright);border-bottom-color:var(--oxblood-bright)}
       .report-section{display:none}
       .report-section.active{display:block;animation:fadeReveal 0.3s ease-out 1}
+
+      /* ── v8: Caledonia (tartan, borovice a šampaň) / Obsidian (sopečné sklo) ── */
+      @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Unbounded:wght@500;700&family=Instrument+Sans:wght@400;500;700&display=swap');
+      :root:has(body:not(.light)){
+        --noir:#0C1F1B;--panel:#10281F;--panel2:#153127;--panel3:#1C3D31;--panel4:#24493B;
+        --oxblood:#8C2F3D;--oxblood-bright:#E7C584;--oxblood-glow:rgba(231,197,132,.3);--oxblood-faint:rgba(231,197,132,.11);
+        --brass:#C9A466;--brass-bright:#F0D49A;--ivory:#F6F1E4;--ivory-dim:#CBD3C6;--ivory-faint:#93A598;
+        --border:rgba(240,212,154,.16);--border-hover:rgba(240,212,154,.45);
+        --font-display:'Fraunces',serif;--font-label:'Instrument Sans',sans-serif;--font-body:'Instrument Sans',sans-serif;
+        --radius-sm:6px;--radius:10px;--radius-lg:16px;
+      }
+      :root:has(body[data-scope=illegal]:not(.light)){
+        --noir:#100D18;--panel:#171322;--panel2:#1E192C;--panel3:#272038;--panel4:#322947;
+        --oxblood:#5B3FA8;--oxblood-bright:#C3ADFF;--oxblood-glow:rgba(160,128,255,.38);--oxblood-faint:rgba(160,128,255,.12);
+        --brass:#8FA9C4;--brass-bright:#D6E8FA;--ivory:#EFEDF7;--ivory-dim:#BDB8CF;--ivory-faint:#8A84A0;
+        --border:rgba(195,173,255,.16);--border-hover:rgba(214,232,250,.5);--border-brass:rgba(195,173,255,.25);--border-oxblood:rgba(195,173,255,.42);--brass-faint:rgba(143,169,196,.1);
+        --font-display:'Unbounded',sans-serif;--radius-sm:0px;--radius:2px;--radius-lg:2px;
+      }
+      body:not(.light){font-weight:400;background:var(--noir)}
+      body:not(.light)::before{background:repeating-linear-gradient(90deg,transparent 0 76px,rgba(140,47,61,.13) 76px 96px,transparent 96px 108px,rgba(231,197,132,.07) 108px 110px,transparent 110px 160px),repeating-linear-gradient(0deg,transparent 0 76px,rgba(140,47,61,.13) 76px 96px,transparent 96px 108px,rgba(231,197,132,.07) 108px 110px,transparent 110px 160px)}
+      body[data-scope=illegal]:not(.light)::before{background:linear-gradient(118deg,transparent 52%,rgba(160,128,255,.14) 52.1%,transparent 72%),linear-gradient(242deg,transparent 61%,rgba(143,169,196,.11) 61.1%,transparent 80%),linear-gradient(20deg,rgba(91,63,168,.22),transparent 45%)}
+      .card,.panel-card,.dash-widget,.dash-stat-card,.nav-card,.modal-box{background:linear-gradient(160deg,var(--panel2),var(--panel));border:1px solid var(--border);border-radius:var(--radius);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 18px 40px rgba(0,0,0,.3)}
+      .nav-card{transition:border-color .2s}.nav-card:hover{border-color:var(--border-hover)}
+      body[data-scope=illegal] .card,body[data-scope=illegal] .nav-card,body[data-scope=illegal] .dash-stat-card{clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,18px 100%,0 calc(100% - 18px))}
+      .page-title{font-family:var(--font-display);font-size:clamp(2rem,5vw,3.2rem);line-height:1.1;letter-spacing:-.02em}
+      body[data-scope=illegal] .page-title{font-size:clamp(1.6rem,4vw,2.5rem)}
+      .odvod-hero{text-align:center;padding:2.5rem 1rem;margin:1.5rem 0}
+      .odvod-sum{font-family:var(--font-display);font-size:clamp(2.6rem,9vw,5rem);color:var(--brass-bright)}
+      .odvod-btn{margin-top:1.2rem;padding:.8rem 1.8rem;background:var(--oxblood);color:#fff;border:1px solid var(--border-hover);border-radius:var(--radius-sm);font:700 1rem var(--font-body);cursor:pointer}
+      .odvod-row{display:flex;justify-content:space-between;gap:1rem;padding:.65rem 0;border-bottom:1px solid var(--border);color:var(--ivory)}
+      .odvod-row span:last-child{color:#F0938B}.odvod-row.ok span:last-child{color:#7FD39A}
     </style>
   `;
 }
