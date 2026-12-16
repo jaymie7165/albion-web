@@ -118,6 +118,7 @@ function renderNav(req, active) {
     {
       id: 'finance', label: 'Finance',
       links: [
+        { id: 'odvod', label: 'Odvod', href: '/odvod', icon: ICONS.sklad },
         can('blackbook') && { id: 'blackbook', label: 'Blackbook', href: '/blackbook', icon: ICONS.blackbook },
         can('profit-centrum') && { id: 'profit-centrum', label: 'Profit centrum', href: '/profit-centrum', icon: ICONS.profit },
         !isStaff && { id: 'sklad', label: 'Reserve Fund', href: '/sklad', icon: ICONS.reserve },
@@ -164,7 +165,7 @@ function renderNav(req, active) {
   // ── PŘÍDĚL LEGÁL / NELEGÁL ──────────────────────────────────────────────
   const scope = (req.session && req.session.scope) || 'illegal';
   const isLegal = scope === 'legal';
-  const LEGAL_IDS = ['home', 'denik', 'garaz', 'nemovitosti', 'rodokmen'];
+  const LEGAL_IDS = ['home', 'denik', 'garaz', 'nemovitosti', 'rodokmen', 'odvod'];
   if (isLegal) {
     GROUPS = GROUPS.map(g => Object.assign({}, g, { links: g.links.filter(l => LEGAL_IDS.includes(l.id)) })).filter(g => g.links.length);
   } else {
@@ -179,7 +180,7 @@ function renderNav(req, active) {
 
   const mobileDrawerHtml = GROUPS.map(g => `<div class="md-group-label">${g.label}</div>${g.links.map(l => `<a href="${l.href}" class="${l.id === active ? 'active' : ''}">${l.label}</a>`).join('')}`).join('');
 
-  const obsidianBlock = isLegal ? '' : `<style id="obsidian-theme">${OBSIDIAN_CSS}</style>`;
+  const obsidianBlock = ''; // vzhled Obsidianu řeší styles.js
   const obsidianScript = isLegal ? '' : `<script>${OBSIDIAN_JS}</script>`;
   return `
     ${obsidianBlock}

@@ -90,7 +90,7 @@ const METH_RECIPE = {
   // server.js — pole `vyrobenoQty`), protože reálný výtěžek z vaření
   // kolísá a fixních 150 ks/várku neodpovídalo realitě. Tahle hodnota se
   // použije jen jako fallback, pokud klient množství nepošle vůbec.
-  yieldPerBatch: 150,
+  yieldPerBatch: 32,
   outputItem: 'Metamfetamin',
   rawPerBatch: {
     'Bismut': 70,

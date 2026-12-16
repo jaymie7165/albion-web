@@ -163,7 +163,9 @@ app.use((req, res, next) => {
     ? body.replace(/<body(?=[\s>])/, `<body data-scope="${req.session.scope === 'illegal' ? 'illegal' : 'legal'}"`) : body);
   next();
 });
-CONFIG.weedOdrudy.forEach(o => { CONFIG.weedCeny[o] = { vyroba: 100, ...CONFIG.weedCeny[o], prodej: 150 }; });
+// Volá se při každém požadavku, ať cenu dostanou i odrůdy přidané přes katalog
+const nastavCenyWeedu = () => CONFIG.weedOdrudy.forEach(o => { CONFIG.weedCeny[o] = { vyroba: 100, ...CONFIG.weedCeny[o], prodej: 150 }; });
+app.use((req, res, next) => { nastavCenyWeedu(); next(); });
 METH_RECIPE.yieldPerBatch = 32;
 const PEVNE_CENY = [['Extáze — sáček', '800$'], ['Metamfetamin — sáček', '1200$']];
 function sPevnymiCenami(cenik) {
@@ -3004,7 +3006,7 @@ app.post('/api/sklad/bulk', requireAuth, requireAccess('sklad'), async (req, res
     const polozka = (it.polozka || '').toString().trim();
     const qty = parseInt(it.mnozstvi);
     if (!inList(polozka, allowed)) return res.json({ ok: false, error: `Nepovolená položka: ${polozka}` });
-    if (!isQty(qty)) return res.json({ ok: false, error: `Neplatné množství u položky ${polozka}` });
+    if (!isQty(qty) && !(sekce === 'chemky' && qty > 0 && qty <= 5000)) return res.json({ ok: false, error: `Neplatné množství u položky ${polozka}` });
     let ucelSafe = null;
     if (sekce === 'zbrane' && it.ucel) {
       ucelSafe = sanitizeText(it.ucel);

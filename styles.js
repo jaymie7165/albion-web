@@ -761,37 +761,99 @@ function baseStyles() {
       .report-section{display:none}
       .report-section.active{display:block;animation:fadeReveal 0.3s ease-out 1}
 
-      /* ── v8: Caledonia (tartan, borovice a šampaň) / Obsidian (sopečné sklo) ── */
-      @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Unbounded:wght@500;700&family=Instrument+Sans:wght@400;500;700&display=swap');
-      :root:has(body:not(.light)){
-        --noir:#0C1F1B;--panel:#10281F;--panel2:#153127;--panel3:#1C3D31;--panel4:#24493B;
-        --oxblood:#8C2F3D;--oxblood-bright:#E7C584;--oxblood-glow:rgba(231,197,132,.3);--oxblood-faint:rgba(231,197,132,.11);
-        --brass:#C9A466;--brass-bright:#F0D49A;--ivory:#F6F1E4;--ivory-dim:#CBD3C6;--ivory-faint:#93A598;
-        --border:rgba(240,212,154,.16);--border-hover:rgba(240,212,154,.45);
-        --font-display:'Fraunces',serif;--font-label:'Instrument Sans',sans-serif;--font-body:'Instrument Sans',sans-serif;
-        --radius-sm:6px;--radius:10px;--radius-lg:16px;
+      /* ── v9: rodinný salon. Caledonia = lesní zeleň, Obsidian = kůže a mahagon ── */
+      @import url('https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&display=swap');
+      :root,body,body:not(.light){
+        --font-display:'EB Garamond',Georgia,serif!important;--font-body:'EB Garamond',Georgia,serif!important;
+        --font-label:'EB Garamond',Georgia,serif!important;--font-mono:'EB Garamond',Georgia,serif!important;
       }
-      :root:has(body[data-scope=illegal]:not(.light)){
-        --noir:#100D18;--panel:#171322;--panel2:#1E192C;--panel3:#272038;--panel4:#322947;
-        --oxblood:#5B3FA8;--oxblood-bright:#C3ADFF;--oxblood-glow:rgba(160,128,255,.38);--oxblood-faint:rgba(160,128,255,.12);
-        --brass:#8FA9C4;--brass-bright:#D6E8FA;--ivory:#EFEDF7;--ivory-dim:#BDB8CF;--ivory-faint:#8A84A0;
-        --border:rgba(195,173,255,.16);--border-hover:rgba(214,232,250,.5);--border-brass:rgba(195,173,255,.25);--border-oxblood:rgba(195,173,255,.42);--brass-faint:rgba(143,169,196,.1);
-        --font-display:'Unbounded',sans-serif;--radius-sm:0px;--radius:2px;--radius-lg:2px;
+      :root:has(body:not(.light)),body:not(.light){
+        --noir:#0B0D0B!important;--panel:#0F1612!important;--panel2:#131B16!important;--panel3:#1A241D!important;--panel4:#232F26!important;
+        --oxblood:#2F4A38!important;--oxblood-bright:#D4AF78!important;--oxblood-faint:rgba(212,175,120,.11)!important;
+        --brass:#B8915A!important;--brass-bright:#DDBB86!important;--ivory:#EFE6D6!important;--ivory-dim:#CBBFAB!important;--ivory-faint:#948872!important;
+        --border:rgba(184,145,90,.28)!important;--border-hover:rgba(221,187,134,.65)!important;--border-brass:rgba(184,145,90,.45)!important;
+        --radius-sm:3px!important;--radius:6px!important;--radius-lg:8px!important;--hero:url('/hero-legal.jpg');
       }
-      body:not(.light){font-weight:400;background:var(--noir)}
-      body:not(.light)::before{background:repeating-linear-gradient(90deg,transparent 0 76px,rgba(140,47,61,.13) 76px 96px,transparent 96px 108px,rgba(231,197,132,.07) 108px 110px,transparent 110px 160px),repeating-linear-gradient(0deg,transparent 0 76px,rgba(140,47,61,.13) 76px 96px,transparent 96px 108px,rgba(231,197,132,.07) 108px 110px,transparent 110px 160px)}
-      body[data-scope=illegal]:not(.light)::before{background:linear-gradient(118deg,transparent 52%,rgba(160,128,255,.14) 52.1%,transparent 72%),linear-gradient(242deg,transparent 61%,rgba(143,169,196,.11) 61.1%,transparent 80%),linear-gradient(20deg,rgba(91,63,168,.22),transparent 45%)}
-      .card,.panel-card,.dash-widget,.dash-stat-card,.nav-card,.modal-box{background:linear-gradient(160deg,var(--panel2),var(--panel));border:1px solid var(--border);border-radius:var(--radius);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 18px 40px rgba(0,0,0,.3)}
-      .nav-card{transition:border-color .2s}.nav-card:hover{border-color:var(--border-hover)}
-      body[data-scope=illegal] .card,body[data-scope=illegal] .nav-card,body[data-scope=illegal] .dash-stat-card{clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,18px 100%,0 calc(100% - 18px))}
-      .page-title{font-family:var(--font-display);font-size:clamp(2rem,5vw,3.2rem);line-height:1.1;letter-spacing:-.02em}
-      body[data-scope=illegal] .page-title{font-size:clamp(1.6rem,4vw,2.5rem)}
-      .odvod-hero{text-align:center;padding:2.5rem 1rem;margin:1.5rem 0}
-      .odvod-sum{font-family:var(--font-display);font-size:clamp(2.6rem,9vw,5rem);color:var(--brass-bright)}
-      .odvod-btn{margin-top:1.2rem;padding:.8rem 1.8rem;background:var(--oxblood);color:#fff;border:1px solid var(--border-hover);border-radius:var(--radius-sm);font:700 1rem var(--font-body);cursor:pointer}
-      .odvod-row{display:flex;justify-content:space-between;gap:1rem;padding:.65rem 0;border-bottom:1px solid var(--border);color:var(--ivory)}
-      .odvod-row span:last-child{color:#F0938B}.odvod-row.ok span:last-child{color:#7FD39A}
+      :root:has(body[data-scope=illegal]:not(.light)),body[data-scope=illegal]:not(.light){
+        --panel:#17100D!important;--panel2:#1C1310!important;--panel3:#261A15!important;--panel4:#31221B!important;
+        --oxblood:#5A1F1C!important;--hero:url('/hero-illegal.jpg');
+      }
+      html body{font-size:16.5px;font-weight:400}
+      body:not(.light),body[data-scope]:not(.light){background:#0B0A09!important}
+      body:not(.light)::before,body[data-scope=illegal]:not(.light)::before{z-index:-1;background:
+        linear-gradient(112deg,transparent 31%,rgba(190,170,140,.09) 31.15%,transparent 31.5%),
+        linear-gradient(64deg,transparent 57%,rgba(190,170,140,.07) 57.12%,transparent 57.4%),
+        linear-gradient(148deg,transparent 72%,rgba(184,145,90,.11) 72.1%,transparent 72.35%),
+        radial-gradient(ellipse at 70% 0,var(--panel3),transparent 60%)!important}
+      body .app-sidebar{background:linear-gradient(180deg,var(--panel2),var(--noir));border-right:1px solid var(--border-brass)}
+      body .sb-brand-name{font-size:1.35rem;letter-spacing:.14em;font-weight:500;text-transform:uppercase}
+      body .app-sidebar .sb-link{font-size:1.02rem;border-left:2px solid transparent}
+      body .app-sidebar .sb-link.active{background:linear-gradient(90deg,var(--oxblood-faint),transparent);border-left-color:var(--brass-bright);color:var(--ivory)}
+      body .page-header{position:relative;padding:3.2rem 2.2rem;border:1px solid var(--border-brass);border-radius:var(--radius);
+        background:linear-gradient(90deg,var(--panel) 25%,rgba(0,0,0,.25)),var(--hero) center/cover,var(--panel)}
+      body .page-title{font-family:var(--font-display);font-style:normal;font-weight:400;font-size:clamp(2.2rem,4.5vw,3.6rem);letter-spacing:0}
+      body .page-title::after{content:'';display:block;width:64px;height:1px;margin-top:.9rem;background:var(--brass)}
+      body .card,body .nav-card,body .dash-stat-card,body .modal-box{clip-path:none;border:1px solid var(--border);border-radius:var(--radius)}
+
+      /* Vklad / výběr: nepřehlédnutelné */
+      body .typ-btn{font-size:1.15rem;padding:1rem;font-weight:600;border-width:2px;opacity:.55}
+      body .typ-btn.active-vklad,body .typ-btn.active-vyber{opacity:1;color:#fff;border-color:#fff}
+      body .typ-btn.active-vklad{background:#1F7A45}
+      body .typ-btn.active-vyber{background:#A32A22}
+      body .typ-btn.active-vklad::before,body .typ-btn.active-vyber::before{content:'✓ '}
+      body [data-mode]{color:#fff!important;border-color:#fff!important;font-size:1.1rem}
+      body [data-mode=vklad]{background:#1F7A45!important}
+      body [data-mode=vyber]{background:#A32A22!important}
+      body [data-mode=vklad]::after{content:' — VKLAD do skladu'}
+      body [data-mode=vyber]::after{content:' — VÝBĚR ze skladu'}
+      .hodnota{margin-top:1.2rem;border:1px solid var(--border-brass);border-radius:var(--radius);padding:.8rem 1rem;background:var(--panel3)}
+      .hodnota div{display:flex;justify-content:space-between;gap:1rem;padding:.25rem 0}
+      .hodnota div:last-child{border-top:1px solid var(--border-brass);color:var(--brass-bright);font-size:1.25rem}
+
+      /* Garáž a nemovitosti: katalog rodinného majetku */
+      body .garage-grid,body .nem-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:1.8rem}
+      body .car-card,body .nem-card{position:relative;overflow:hidden;padding:7px;background:var(--panel2);border:1px solid var(--border-brass);border-radius:4px;box-shadow:0 22px 44px rgba(0,0,0,.5);transition:border-color .25s}
+      body .car-card::after,body .nem-card::after{content:'';position:absolute;inset:3px;border:1px solid var(--border);pointer-events:none}
+      body .car-card:hover,body .nem-card:hover{border-color:var(--brass-bright)}
+      body .car-photo,body .car-photo-empty,body .nem-photo,body .nem-photo-empty{width:100%;height:auto;aspect-ratio:16/10;object-fit:cover;border-radius:2px}
+      body .car-body,body .nem-body{padding:1.1rem 1rem .9rem}
+      body .car-name,body .nem-name{font:500 1.7rem/1.15 var(--font-display);color:var(--ivory)}
+      body .car-price,body .nem-price{font-size:1.45rem;color:var(--brass-bright);border-top:1px solid var(--border);padding-top:.6rem;margin-top:.6rem}
+      body .car-plate,body .nem-postal{display:inline-block;border:1px solid var(--border-brass);padding:.1rem .7rem;letter-spacing:.12em;background:var(--noir)}
     </style>
+    <script>document.addEventListener('DOMContentLoaded',()=>{
+      const mark=()=>document.querySelectorAll('.typ-btn').forEach(b=>{
+        const mode=b.classList.contains('active-vklad')?'vklad':b.classList.contains('active-vyber')?'vyber':null;
+        if(!mode)return;
+        for(let el=b.parentElement;el&&el!==document.body;el=el.parentElement){
+          const ok=[...el.querySelectorAll('button')].find(x=>/potvrdit/i.test(x.textContent));
+          if(ok){if(ok.dataset.mode!==mode)ok.dataset.mode=mode;break;}
+        }
+      });
+      mark();document.addEventListener('click',()=>setTimeout(mark,30));
+      if(location.pathname!=='/sklad')return;
+      const CENY={'Metamfetamin':1200,'Extáze':800};
+      const usd=n=>n.toLocaleString('cs-CZ')+' $';
+      const row=(a,b)=>{const d=document.createElement('div');[a,b].forEach(t=>{const s=document.createElement('span');s.textContent=t;d.append(s);});return d;};
+      async function hodnoty(){
+        const data=await fetch('/api/sklad/summary',{cache:'no-store'}).then(r=>r.json()).catch(()=>null);
+        if(!data||!data.ok)return;
+        const heads=[...document.querySelectorAll('body *')].filter(e=>!e.children.length&&e.textContent.trim().toLowerCase()==='stav skladu');
+        heads.forEach(h=>{
+          const col=h.parentElement;col.querySelector('.hodnota')?.remove();
+          const text=col.textContent, hits=k=>Object.keys(data[k]||{}).filter(n=>text.includes(n)).length;
+          const sekce=hits('weed')>hits('drogy')?'weed':hits('drogy')?'drogy':null;
+          if(!sekce)return;
+          let celkem=0,kusy=0;const box=document.createElement('div');box.className='hodnota';
+          Object.entries(data[sekce]).filter(([,q])=>q>0).forEach(([n,q])=>{
+            const cena=sekce==='weed'?150:CENY[n];kusy+=q;celkem+=(cena||0)*q;
+            box.append(row(n+', '+q+' sáčků'+(cena?' × '+usd(cena):''),cena?usd(cena*q):'bez ceny'));
+          });
+          box.append(row('Na skladě '+kusy+' sáčků',usd(celkem)));col.append(box);
+        });
+      }
+      hodnoty();setInterval(hodnoty,60000);
+    });</script>
   `;
 }
 
