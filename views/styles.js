@@ -40,7 +40,7 @@ function baseStyles() {
     <link rel="icon" type="image/png" href="/logo.png">
     <link rel="apple-touch-icon" href="/logo.png">
     <link rel="manifest" href="/manifest.webmanifest">
-    <meta name="theme-color" content="#07050A">
+    <meta name="theme-color" content="#070A04">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,500;1,600&family=Raleway:wght@300;400;500;600;700&family=Space+Mono:ital,wght@0,400;0,700&display=swap" rel="stylesheet">
@@ -55,15 +55,15 @@ function baseStyles() {
            family of colors as v6, deliberately lifted so it reads as
            inviting rather than cold — friendlier, still a dark theme.
            ══════════════════════════════════════════════════════════════ */
-        --noir:#18141C;
-        --panel:#201A24;
-        --panel2:#28212D;
-        --panel3:#312936;
-        --panel4:#3B323F;
-        --oxblood:#6B2032;
-        --oxblood-bright:#DE5068;
-        --oxblood-glow:rgba(222,80,104,0.30);
-        --oxblood-faint:rgba(222,80,104,0.12);
+        --noir:#10150B;
+        --panel:#171D10;
+        --panel2:#1F2715;
+        --panel3:#28331C;
+        --panel4:#323E24;
+        --oxblood:#56682B;
+        --oxblood-bright:#B7C96B;
+        --oxblood-glow:rgba(183,201,107,0.28);
+        --oxblood-faint:rgba(183,201,107,0.12);
         --brass:#B9975E;
         --brass-bright:#E8C083;
         --brass-dim:rgba(232,192,131,0.22);
@@ -77,10 +77,10 @@ function baseStyles() {
         --border:rgba(232,192,131,0.13);
         --border-hover:rgba(232,192,131,0.30);
         --border-brass:rgba(232,192,131,0.24);
-        --border-oxblood:rgba(222,80,104,0.40);
-        --input-bg:rgba(20,17,23,0.72);
-        --shadow:0 24px 64px rgba(10,7,13,0.5);
-        --shadow-card:0 6px 26px rgba(10,7,13,0.32);
+        --border-oxblood:rgba(183,201,107,0.38);
+        --input-bg:rgba(14,19,9,0.72);
+        --shadow:0 24px 64px rgba(6,9,4,0.5);
+        --shadow-card:0 6px 26px rgba(6,9,4,0.32);
         --nav-h:66px;
         --sidebar-w:236px;
         --radius-sm:8px;
@@ -95,7 +95,7 @@ function baseStyles() {
         --ink:var(--noir);--ink-soft:var(--panel);--leather:var(--panel);
         --leather2:var(--panel2);--leather3:var(--panel3);--leather4:var(--panel4);
         --seal:var(--oxblood);--seal-bright:var(--oxblood-bright);--seal-glow:var(--oxblood-glow);
-        --seal-deep:#3A0F18;--blood:var(--oxblood-bright);--blood-glow:var(--oxblood-glow);
+        --seal-deep:#1F2A0E;--blood:var(--oxblood-bright);--blood-glow:var(--oxblood-glow);
         --vellum:var(--ivory);--vellum-bright:var(--ivory);--text:var(--ivory);
         --text-dim:var(--ivory-dim);--text-muted:var(--ivory-faint);--text-label:var(--ivory-faint);
         --gold-dim:var(--brass-faint);--true-gold:var(--brass);--silver:var(--ivory-dim);
@@ -116,10 +116,10 @@ function baseStyles() {
         --panel2:#E2D9C8;
         --panel3:#D8CCB6;
         --panel4:#CBBC9F;
-        --oxblood:#6E1424;
-        --oxblood-bright:#8E1A2C;
-        --oxblood-glow:rgba(142,26,44,0.14);
-        --oxblood-faint:rgba(142,26,44,0.07);
+        --oxblood:#5C6E26;
+        --oxblood-bright:#566A1E;
+        --oxblood-glow:rgba(86,106,30,0.16);
+        --oxblood-faint:rgba(86,106,30,0.08);
         --brass:#7A5F2E;
         --brass-bright:#5B4520;
         --brass-dim:rgba(122,95,46,0.22);
@@ -132,7 +132,7 @@ function baseStyles() {
         --border:rgba(122,95,46,0.18);
         --border-hover:rgba(122,95,46,0.34);
         --border-brass:rgba(122,95,46,0.28);
-        --border-oxblood:rgba(142,26,44,0.26);
+        --border-oxblood:rgba(86,106,30,0.30);
         --input-bg:rgba(255,252,246,0.9);
         --shadow:0 8px 32px rgba(30,20,10,0.12);
         --shadow-card:0 2px 12px rgba(30,20,10,0.08);
@@ -140,7 +140,7 @@ function baseStyles() {
       }
       body.light::before{
         background:radial-gradient(ellipse 70% 50% at 50% 0%, rgba(122,95,46,0.05), transparent 60%),
-          radial-gradient(ellipse 60% 60% at 100% 100%, rgba(142,26,44,0.04), transparent 60%);
+          radial-gradient(ellipse 60% 60% at 100% 100%, rgba(86,106,30,0.05), transparent 60%);
       }
       body.light::after{box-shadow:inset 0 0 16vw rgba(30,20,10,0.04)}
       body.light .app-topbar{background:rgba(234,227,214,0.96)}
@@ -160,7 +160,7 @@ function baseStyles() {
       body::before{
         content:'';position:fixed;inset:-10%;z-index:0;pointer-events:none;
         background:radial-gradient(ellipse 50% 38% at 30% 8%, rgba(203,164,92,0.035), transparent 60%),
-          radial-gradient(ellipse 46% 46% at 92% 92%, rgba(179,23,47,0.05), transparent 55%);
+          radial-gradient(ellipse 46% 46% at 92% 92%, rgba(140,165,60,0.06), transparent 55%);
         background-size:140% 140%;
       }
       body::after{content:'';position:fixed;inset:0;z-index:0;pointer-events:none;box-shadow:inset 0 0 16vw rgba(0,0,0,0.7)}
@@ -182,10 +182,9 @@ function baseStyles() {
          TOP BAR — quiet, thin bottom rule, no gradients
          ══════════════════════════════════════════════ */
       .app-topbar{
-        background:rgba(7,5,10,0.92);border-bottom:1px solid var(--border);
+        background:rgba(6,9,4,0.92);border-bottom:1px solid var(--border);
         padding:0 1.8rem;display:flex;align-items:center;justify-content:space-between;gap:1.2rem;
         position:sticky;top:0;z-index:140;height:var(--nav-h);
-        backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
       }
       /* Horní bar nesmí zasahovat do prostoru levého sidebaru — dřív kreslil
          přes celou šířku obrazovky a s vyšším z-indexem (200 > 150) tak
@@ -195,6 +194,11 @@ function baseStyles() {
       .app-sidebar ~ .app-topbar{margin-left:var(--sidebar-w)}
       @media(max-width:980px){.app-sidebar ~ .app-topbar{margin-left:0}}
       .topbar-left{display:flex;align-items:center;gap:0.9rem;flex-shrink:0}
+      /* rebrand: pečeť VassClair jako jemný vodoznak a olivová záře pozadí */
+      .dash-statement::after{content:'';position:absolute;right:-30px;top:50%;width:330px;height:330px;transform:translateY(-50%);background:url('/seal.png') center/contain no-repeat;opacity:0.16;pointer-events:none}
+      body::before{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse 70% 50% at 85% -5%,rgba(110,135,50,0.16),transparent 70%),radial-gradient(ellipse 55% 45% at 5% 105%,rgba(86,104,43,0.14),transparent 70%)}
+      body.light::before{background:radial-gradient(ellipse 70% 50% at 85% -5%,rgba(110,135,50,0.12),transparent 70%)}
+      .sb-brand img{filter:drop-shadow(0 0 18px rgba(140,165,60,0.28))}
       .nav-logo{font-family:var(--font-label);letter-spacing:0.06em;font-size:0.92rem;font-weight:600;text-transform:uppercase;text-decoration:none;color:var(--ivory);display:flex;align-items:center;gap:0.7rem;flex-shrink:0;transition:opacity 0.2s}
       .nav-logo:hover{opacity:0.8}
       .nav-logo-img{width:26px;height:26px;object-fit:contain;opacity:0.92}
@@ -236,7 +240,7 @@ function baseStyles() {
       .nav-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:190;opacity:0;pointer-events:none;transition:opacity 0.25s;backdrop-filter:blur(4px)}
       body.nav-locked{overflow:hidden}
       body.nav-locked .nav-overlay{opacity:1;pointer-events:all}
-      .mobile-drawer{display:none;flex-direction:column;gap:0;position:fixed;top:var(--nav-h);left:0;right:0;bottom:0;background:rgba(7,5,10,0.98);border-top:1px solid var(--border);padding:0.5rem 0 1rem;overflow-y:auto;z-index:195;transform:translateY(-8px);opacity:0;pointer-events:none;transition:opacity 0.2s,transform 0.2s}
+      .mobile-drawer{display:none;flex-direction:column;gap:0;position:fixed;top:var(--nav-h);left:0;right:0;bottom:0;background:rgba(6,9,4,0.98);border-top:1px solid var(--border);padding:0.5rem 0 1rem;overflow-y:auto;z-index:195;transform:translateY(-8px);opacity:0;pointer-events:none;transition:opacity 0.2s,transform 0.2s}
       .mobile-drawer.mobile-open{display:flex;opacity:1;pointer-events:all;transform:translateY(0)}
       .mobile-drawer .md-group-label{font-family:var(--font-label);font-size:0.5rem;letter-spacing:0.05em;text-transform:uppercase;color:var(--brass);padding:0.9rem 1.4rem 0.4rem}
       .mobile-drawer a{display:block;padding:0.7rem 1.4rem;font-family:var(--font-display);font-size:1rem;color:var(--ivory-dim);text-decoration:none;border-bottom:1px solid var(--border)}
@@ -308,18 +312,24 @@ function baseStyles() {
       @media(hover:none){.card::before,.nav-card::before,.dash-widget::before,.badge-tile::before,.stat::before,.finance-tile::before,.panel-card::before,.timer-card::before,.gal-item::before,.rank-item::before,.recipe-plaque::before,.weed-stat::before,.lead-stat-big::before,.shortcut-card::before{display:none}}
 
       /* ══════════════════════════════════════════════
-         PEČEŤNÍ KURZOR — nahrazuje kurzor myši malou pečetí.
-         JS (nav.js) přidává třídu na <body> jen když se mu ji
-         podaří připojit — bez JS zůstává obyčejný kurzor.
+         KURZOR — klasický SYSTÉMOVÝ kurzor, jen v barvě webu.
+         Dřív se kurzor kreslil JavaScriptem (a skutečný se schovával), takže při
+         alt-tabu ze hry „seknul“ a zpožďoval se za myší. Systémový kurzor vykresluje
+         přímo operační systém — žádný JS, žádné zpoždění.
          ══════════════════════════════════════════════ */
-      body.has-seal-cursor,body.has-seal-cursor *{cursor:none!important}
-      body.has-seal-cursor input,body.has-seal-cursor textarea,body.has-seal-cursor [contenteditable]{cursor:text!important}
-      body.has-seal-cursor select{cursor:pointer!important}
-      .seal-cursor{position:fixed;top:0;left:0;width:20px;height:20px;margin:-10px 0 0 -10px;border:1.4px solid var(--brass-bright);border-radius:50%;pointer-events:none;z-index:9999;transition:width .18s ease,height .18s ease,margin .18s ease,border-color .18s ease;will-change:transform}
-      .seal-cursor::before{content:'';position:absolute;inset:34%;background:var(--brass-bright);border-radius:50%;transition:inset .18s ease,background .18s ease}
-      .seal-cursor.hover{width:32px;height:32px;margin:-16px 0 0 -16px;border-color:var(--oxblood-bright)}
-      .seal-cursor.hover::before{inset:22%;background:var(--oxblood-bright)}
-      @media(hover:none){.seal-cursor{display:none}}
+      :root{--cursor-arrow:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M4 2 L4 19.5 L8.6 15.4 L11.7 22.2 L14.4 21 L11.4 14.4 L17.6 14.2 Z' fill='%23B7C96B' stroke='%231F2A0E' stroke-width='1.4' stroke-linejoin='round'/></svg>") 4 2, auto;--cursor-link:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M4 2 L4 19.5 L8.6 15.4 L11.7 22.2 L14.4 21 L11.4 14.4 L17.6 14.2 Z' fill='%23E6F2A8' stroke='%231F2A0E' stroke-width='1.4' stroke-linejoin='round'/></svg>") 4 2, pointer}
+      body.light{--cursor-arrow:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M4 2 L4 19.5 L8.6 15.4 L11.7 22.2 L14.4 21 L11.4 14.4 L17.6 14.2 Z' fill='%23566A1E' stroke='%23FFFFFF' stroke-width='1.4' stroke-linejoin='round'/></svg>") 4 2, auto;--cursor-link:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M4 2 L4 19.5 L8.6 15.4 L11.7 22.2 L14.4 21 L11.4 14.4 L17.6 14.2 Z' fill='%233F5014' stroke='%23FFFFFF' stroke-width='1.4' stroke-linejoin='round'/></svg>") 4 2, pointer}
+      html,body{cursor:var(--cursor-arrow)}
+      a,button,[onclick],label,select,summary,[role=button],.sb-link,.gal-item,.timer-card,.badge-tile,.nav-card,input[type=checkbox],input[type=radio],input[type=file]{cursor:var(--cursor-link)!important}
+      input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),textarea,[contenteditable]{cursor:text!important}
+
+      /* ── VÝKON ──────────────────────────────────────────────────────────
+         • když okno ztratí focus (hraješ hru), zastaví se dekorativní animace
+         • „Lehký režim“ (Profil → Výkon) vypne animace, záře, stíny a blur úplně */
+      html.win-blur *,html.win-blur *::before,html.win-blur *::after{animation-play-state:paused!important}
+      html.lite *,html.lite *::before,html.lite *::after{animation:none!important;transition:none!important;box-shadow:none!important;text-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+      html.lite body::before,html.lite .dash-statement::after,html.lite .rk-hero::after{display:none!important}
+      html.lite svg *,html.lite img{filter:none!important}
 
       .reveal-pending{opacity:0;transform:translateY(14px)}
       .reveal-in{opacity:1;transform:translateY(0);transition:opacity 0.55s ease,transform 0.55s ease}
@@ -468,7 +478,7 @@ function baseStyles() {
          zbytek klidný a bez rámečků. Karty přežívají jen
          tam, kde je věc samostatný klepnutelný objekt.
          ══════════════════════════════════════════════ */
-      .dash-statement{background:linear-gradient(135deg,var(--oxblood),var(--seal-deep));border-radius:var(--radius-lg);padding:3.4rem 2.8rem;margin-bottom:2.2rem;position:relative;overflow:hidden}
+      .dash-statement{position:relative;overflow:hidden;background:linear-gradient(135deg,var(--oxblood),var(--seal-deep));border-radius:var(--radius-lg);padding:3.4rem 2.8rem;margin-bottom:2.2rem;position:relative;overflow:hidden}
       .dash-statement-eyebrow{font-family:var(--font-label);font-size:0.7rem;letter-spacing:0.06em;text-transform:uppercase;color:rgba(245,239,230,0.55);margin-bottom:1.1rem}
       .dash-statement-text{font-family:var(--font-display);font-style:italic;font-weight:600;font-size:clamp(1.7rem,3.2vw,2.7rem);color:var(--ivory);line-height:1.3;max-width:920px}
       .dash-statement-text strong{color:var(--brass-bright);font-style:normal}
@@ -622,7 +632,7 @@ function baseStyles() {
       .gal-del:hover{background:var(--oxblood-bright)}
 
       /* ── LIGHTBOX — plné prohlížení fotky přes celou obrazovku ── */
-      .gal-lightbox{position:fixed;inset:0;background:rgba(10,7,13,0.92);z-index:998;display:none;align-items:center;justify-content:center;padding:3rem 1.5rem;flex-direction:column}
+      .gal-lightbox{position:fixed;inset:0;background:rgba(6,9,4,0.92);z-index:998;display:none;align-items:center;justify-content:center;padding:3rem 1.5rem;flex-direction:column}
       .gal-lightbox.open{display:flex}
       .gal-lightbox img{max-width:min(90vw,1100px);max-height:70vh;object-fit:contain;border-radius:var(--radius);box-shadow:var(--shadow)}
       .gal-lightbox-caption{color:var(--ivory);font-family:var(--font-body);font-size:0.95rem;margin-top:1.1rem;text-align:center;max-width:640px}
@@ -750,7 +760,100 @@ function baseStyles() {
       .report-nav-item.active{color:var(--brass-bright);border-bottom-color:var(--oxblood-bright)}
       .report-section{display:none}
       .report-section.active{display:block;animation:fadeReveal 0.3s ease-out 1}
+
+      /* ── v9: rodinný salon. Caledonia = lesní zeleň, Obsidian = kůže a mahagon ── */
+      @import url('https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&display=swap');
+      :root,body,body:not(.light){
+        --font-display:'EB Garamond',Georgia,serif!important;--font-body:'EB Garamond',Georgia,serif!important;
+        --font-label:'EB Garamond',Georgia,serif!important;--font-mono:'EB Garamond',Georgia,serif!important;
+      }
+      :root:has(body:not(.light)),body:not(.light){
+        --noir:#0B0D0B!important;--panel:#0F1612!important;--panel2:#131B16!important;--panel3:#1A241D!important;--panel4:#232F26!important;
+        --oxblood:#2F4A38!important;--oxblood-bright:#D4AF78!important;--oxblood-faint:rgba(212,175,120,.11)!important;
+        --brass:#B8915A!important;--brass-bright:#DDBB86!important;--ivory:#EFE6D6!important;--ivory-dim:#CBBFAB!important;--ivory-faint:#948872!important;
+        --border:rgba(184,145,90,.28)!important;--border-hover:rgba(221,187,134,.65)!important;--border-brass:rgba(184,145,90,.45)!important;
+        --radius-sm:3px!important;--radius:6px!important;--radius-lg:8px!important;--hero:url('/hero-legal.jpg');
+      }
+      :root:has(body[data-scope=illegal]:not(.light)),body[data-scope=illegal]:not(.light){
+        --panel:#17100D!important;--panel2:#1C1310!important;--panel3:#261A15!important;--panel4:#31221B!important;
+        --oxblood:#5A1F1C!important;--hero:url('/hero-illegal.jpg');
+      }
+      html body{font-size:16.5px;font-weight:400}
+      body:not(.light),body[data-scope]:not(.light){background:#0B0A09!important}
+      body:not(.light)::before,body[data-scope=illegal]:not(.light)::before{z-index:-1;background:
+        linear-gradient(112deg,transparent 31%,rgba(190,170,140,.09) 31.15%,transparent 31.5%),
+        linear-gradient(64deg,transparent 57%,rgba(190,170,140,.07) 57.12%,transparent 57.4%),
+        linear-gradient(148deg,transparent 72%,rgba(184,145,90,.11) 72.1%,transparent 72.35%),
+        radial-gradient(ellipse at 70% 0,var(--panel3),transparent 60%)!important}
+      body .app-sidebar{background:linear-gradient(180deg,var(--panel2),var(--noir));border-right:1px solid var(--border-brass)}
+      body .sb-brand-name{font-size:1.35rem;letter-spacing:.14em;font-weight:500;text-transform:uppercase}
+      body .app-sidebar .sb-link{font-size:1.02rem;border-left:2px solid transparent}
+      body .app-sidebar .sb-link.active{background:linear-gradient(90deg,var(--oxblood-faint),transparent);border-left-color:var(--brass-bright);color:var(--ivory)}
+      body .page-header{position:relative;padding:3.2rem 2.2rem;border:1px solid var(--border-brass);border-radius:var(--radius);
+        background:linear-gradient(90deg,var(--panel) 25%,rgba(0,0,0,.25)),var(--hero) center/cover,var(--panel)}
+      body .page-title{font-family:var(--font-display);font-style:normal;font-weight:400;font-size:clamp(2.2rem,4.5vw,3.6rem);letter-spacing:0}
+      body .page-title::after{content:'';display:block;width:64px;height:1px;margin-top:.9rem;background:var(--brass)}
+      body .card,body .nav-card,body .dash-stat-card,body .modal-box{clip-path:none;border:1px solid var(--border);border-radius:var(--radius)}
+
+      /* Vklad / výběr: nepřehlédnutelné */
+      body .typ-btn{font-size:1.15rem;padding:1rem;font-weight:600;border-width:2px;opacity:.55}
+      body .typ-btn.active-vklad,body .typ-btn.active-vyber{opacity:1;color:#fff;border-color:#fff}
+      body .typ-btn.active-vklad{background:#1F7A45}
+      body .typ-btn.active-vyber{background:#A32A22}
+      body .typ-btn.active-vklad::before,body .typ-btn.active-vyber::before{content:'✓ '}
+      body [data-mode]{color:#fff!important;border-color:#fff!important;font-size:1.1rem}
+      body [data-mode=vklad]{background:#1F7A45!important}
+      body [data-mode=vyber]{background:#A32A22!important}
+      body [data-mode=vklad]::after{content:' — VKLAD do skladu'}
+      body [data-mode=vyber]::after{content:' — VÝBĚR ze skladu'}
+      .hodnota{margin-top:1.2rem;border:1px solid var(--border-brass);border-radius:var(--radius);padding:.8rem 1rem;background:var(--panel3)}
+      .hodnota div{display:flex;justify-content:space-between;gap:1rem;padding:.25rem 0}
+      .hodnota div:last-child{border-top:1px solid var(--border-brass);color:var(--brass-bright);font-size:1.25rem}
+
+      /* Garáž a nemovitosti: katalog rodinného majetku */
+      body .garage-grid,body .nem-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:1.8rem}
+      body .car-card,body .nem-card{position:relative;overflow:hidden;padding:7px;background:var(--panel2);border:1px solid var(--border-brass);border-radius:4px;box-shadow:0 22px 44px rgba(0,0,0,.5);transition:border-color .25s}
+      body .car-card::after,body .nem-card::after{content:'';position:absolute;inset:3px;border:1px solid var(--border);pointer-events:none}
+      body .car-card:hover,body .nem-card:hover{border-color:var(--brass-bright)}
+      body .car-photo,body .car-photo-empty,body .nem-photo,body .nem-photo-empty{width:100%;height:auto;aspect-ratio:16/10;object-fit:cover;border-radius:2px}
+      body .car-body,body .nem-body{padding:1.1rem 1rem .9rem}
+      body .car-name,body .nem-name{font:500 1.7rem/1.15 var(--font-display);color:var(--ivory)}
+      body .car-price,body .nem-price{font-size:1.45rem;color:var(--brass-bright);border-top:1px solid var(--border);padding-top:.6rem;margin-top:.6rem}
+      body .car-plate,body .nem-postal{display:inline-block;border:1px solid var(--border-brass);padding:.1rem .7rem;letter-spacing:.12em;background:var(--noir)}
     </style>
+    <script>document.addEventListener('DOMContentLoaded',()=>{
+      const mark=()=>document.querySelectorAll('.typ-btn').forEach(b=>{
+        const mode=b.classList.contains('active-vklad')?'vklad':b.classList.contains('active-vyber')?'vyber':null;
+        if(!mode)return;
+        for(let el=b.parentElement;el&&el!==document.body;el=el.parentElement){
+          const ok=[...el.querySelectorAll('button')].find(x=>/potvrdit/i.test(x.textContent));
+          if(ok){if(ok.dataset.mode!==mode)ok.dataset.mode=mode;break;}
+        }
+      });
+      mark();document.addEventListener('click',()=>setTimeout(mark,30));
+      if(location.pathname!=='/sklad')return;
+      const CENY={'Metamfetamin':1200,'Extáze':800};
+      const usd=n=>n.toLocaleString('cs-CZ')+' $';
+      const row=(a,b)=>{const d=document.createElement('div');[a,b].forEach(t=>{const s=document.createElement('span');s.textContent=t;d.append(s);});return d;};
+      async function hodnoty(){
+        const data=await fetch('/api/sklad/summary',{cache:'no-store'}).then(r=>r.json()).catch(()=>null);
+        if(!data||!data.ok)return;
+        const heads=[...document.querySelectorAll('body *')].filter(e=>!e.children.length&&e.textContent.trim().toLowerCase()==='stav skladu');
+        heads.forEach(h=>{
+          const col=h.parentElement;col.querySelector('.hodnota')?.remove();
+          const text=col.textContent, hits=k=>Object.keys(data[k]||{}).filter(n=>text.includes(n)).length;
+          const sekce=hits('weed')>hits('drogy')?'weed':hits('drogy')?'drogy':null;
+          if(!sekce)return;
+          let celkem=0,kusy=0;const box=document.createElement('div');box.className='hodnota';
+          Object.entries(data[sekce]).filter(([,q])=>q>0).forEach(([n,q])=>{
+            const cena=sekce==='weed'?150:CENY[n];kusy+=q;celkem+=(cena||0)*q;
+            box.append(row(n+', '+q+' sáčků'+(cena?' × '+usd(cena):''),cena?usd(cena*q):'bez ceny'));
+          });
+          box.append(row('Na skladě '+kusy+' sáčků',usd(celkem)));col.append(box);
+        });
+      }
+      hodnoty();setInterval(hodnoty,60000);
+    });</script>
   `;
 }
 

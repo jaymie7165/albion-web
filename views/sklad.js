@@ -65,7 +65,7 @@ function renderDashboard(req, data) {
   };
 
   const totalValue = (() => {
-    const W={"Žlutý kanabis":150,"Zelený kanabis":150,"Kanabis":150,"Červený kanabis":150,"Modrý kanabis":150};
+    const W=new Proxy({},{get:()=>150});
     let t=0;
     Object.entries(weed).forEach(([k,q])=>{if(q>0&&W[k])t+=q*W[k];});
     return t;
@@ -547,7 +547,7 @@ function renderDashboard(req, data) {
             <div class="panel-split">
               <div>
                 <div class="panel-list-label">Stav skladu</div>
-                <div id="stock-list-weed">${formatSklad(weed, {"Žlutý kanabis":{prodej:150},"Zelený kanabis":{prodej:150},"Kanabis":{prodej:150},"Červený kanabis":{prodej:150},"Modrý kanabis":{prodej:150}}, true)}</div>
+                <div id="stock-list-weed">${formatSklad(weed, new Proxy({},{get:()=>({prodej:150})}), true)}</div>
               </div>
               <div>
                 <div class="fav-chips" id="weed-chips"></div>
@@ -593,7 +593,7 @@ function renderDashboard(req, data) {
               </div>
               <div class="vyroba-stat" style="border-top-color:var(--brass)">
                 <div class="vyroba-stat-label">Výtěžnost (dle receptu)</div>
-                <div class="vyroba-stat-val" style="color:var(--brass)">150×</div>
+                <div class="vyroba-stat-val" style="color:var(--brass)">32×</div>
                 <div class="vyroba-stat-sub">metamfetamin / várka — reálný výtěžek se zapisuje ručně</div>
               </div>
               <div class="vyroba-stat" id="vyroba-stat-cost" style="border-top-color:var(--oxblood-bright)">
@@ -628,11 +628,12 @@ function renderDashboard(req, data) {
                   <label>Kolik várek chceš uvařit?</label>
                   <input type="number" id="vyroba-batches" min="1" value="1">
                 </div>
+                <div id="nakup-box" class="hodnota" style="margin:0 0 1rem"></div>
                 <div class="form-group" style="margin-bottom:1rem">
                   <label>Skutečně vyrobené množství (ks)</label>
-                  <input type="number" id="vyroba-qty" min="1" placeholder="např. 150">
+                  <input type="number" id="vyroba-qty" min="1" placeholder="např. 32">
                   <div style="font-family:var(--font-mono);font-size:0.62rem;color:var(--ivory-faint);margin-top:0.3rem">
-                    Přednastaveno dle receptu (várky × 150) — přepiš skutečným počtem sáčků, které z vaření reálně vzniklo.
+                    Přednastaveno dle receptu (várky × 32) — přepiš skutečným počtem sáčků, které z vaření reálně vzniklo.
                   </div>
                 </div>
                 <div id="vyroba-yield-box" style="margin-bottom:1rem"></div>
@@ -970,7 +971,7 @@ function renderDashboard(req, data) {
         return '<div class="sklad-row"><span>'+item+'</span><span>'+qty+' ks</span></div>';
       }).join('');
     }
-    const WEED_PRICE_MAP={"Žlutý kanabis":{prodej:150},"Zelený kanabis":{prodej:150},"Kanabis":{prodej:150},"Červený kanabis":{prodej:150},"Modrý kanabis":{prodej:150}};
+    const WEED_PRICE_MAP=new Proxy({},{get:()=>({prodej:150})});
     async function refreshSkladData(){
       try{
         const res=await fetch('/api/sklad/summary',{cache:'no-store'});
@@ -1110,14 +1111,14 @@ function renderDashboard(req, data) {
     // ── VÝROBA — recept na Metamfetamin ("Recept 1 vaření") ──
     const METH_RECIPE = {
       dávkyPerBatch: 5,
-      yieldPerBatch: 150,
+      yieldPerBatch: 32,
       steps: [
         { label: 'Drcení', inputs: [{item:'Bismut',qty:70}], output: 'Drcený bismut', outputQty: 10 },
         { label: 'Směs na meth', inputs: [{item:'Drcený bismut',qty:10},{item:'Toluen',qty:70},{item:'Aceton',qty:70}], output: 'Směs na meth', outputQty: 10 },
         { label: 'Mateč', inputs: [{item:'Směs na meth',qty:10},{item:'Kerosen',qty:35},{item:'Potravinářský kofein',qty:50}], output: 'Mateč', outputQty: 5 },
         { label: 'Pekáč s Matečem', inputs: [{item:'Mateč',qty:5},{item:'Pekáč',qty:5}], output: 'Pekáč s Matečem', outputQty: 5 },
         { label: 'Pekáč s methem', inputs: [{item:'Pekáč s Matečem',qty:5}], output: 'Pekáč s methem', outputQty: 5 },
-        { label: 'Výroba', inputs: [{item:'Pekáč s methem',qty:5}], output: 'Metamfetamin', outputQty: 150 },
+        { label: 'Výroba', inputs: [{item:'Pekáč s methem',qty:5}], output: 'Metamfetamin', outputQty: 32 },
       ],
       outputItem: 'Metamfetamin',
       rawPerBatch: { 'Bismut':70, 'Toluen':70, 'Aceton':70, 'Kerosen':35, 'Potravinářský kofein':50, 'Pekáč':5 },
@@ -1359,6 +1360,31 @@ function renderDashboard(req, data) {
     };
     let bulkSekce='zbrane',bulkTyp='VKLAD';
 
+    function renderNakup(){
+      const box=document.getElementById('nakup-box'),vstup=document.getElementById('vyroba-batches');
+      if(!box||!vstup)return;
+      const varky=Math.max(1,parseInt(vstup.value)||1);
+      const vypnute=new Set([...box.querySelectorAll('input:not(:checked)')].map(c=>c.value));
+      const soucet={pesos:0,sad:0};
+      box.innerHTML='<strong>Nákup surovin na '+varky+' várek</strong>'+Object.entries(METH_RECIPE.rawPerBatch).map(([item,q])=>{
+        const ks=q*varky,c=vyrobaItemPrice(item),cena=ks*c.cena,on=!vypnute.has(item);
+        if(on)soucet[c.mena]+=cena;
+        return '<div><label><input type="checkbox" value="'+item+'"'+(on?' checked':'')+'> '+item+' × '+ks+'</label><span>'+(c.mena==='sad'?cena+' $':'₱'+cena)+'</span></div>';
+      }).join('')+'<div><span>Celkem</span><span>₱'+soucet.pesos+' + '+soucet.sad+' $</span></div><button type="button" class="btn-submit" id="nakup-btn">Koupit zaškrtnuté a uložit do skladu</button>';
+      box.querySelectorAll('input').forEach(c=>c.onchange=renderNakup);
+      document.getElementById('nakup-btn').onclick=async e=>{
+        const items=[...box.querySelectorAll('input:checked')].map(c=>({polozka:c.value,mnozstvi:METH_RECIPE.rawPerBatch[c.value]*varky,cenaZdroj:'vyrobni'}));
+        if(!items.length)return showToast('Zaškrtni aspoň jednu surovinu',true);
+        e.target.disabled=true;
+        const r=await post('/api/sklad/bulk',{sekce:'chemky',typ:'VKLAD',items});
+        e.target.disabled=false;
+        if(r.ok){showToast(r.ucetChyba||'Suroviny koupeny a zapsány',!!r.ucetChyba);refreshSkladData();}
+        else showToast(r.error,true);
+      };
+    }
+    document.getElementById('vyroba-batches')?.addEventListener('input',renderNakup);
+    setTimeout(renderNakup,0);
+
     function openBulkModal(sekce){
       if(window.albionPaper)window.albionPaper();
       bulkSekce=sekce;
@@ -1383,6 +1409,12 @@ function renderDashboard(req, data) {
         '<select class="bulk-item" style="flex:2">'+items.map(i=>'<option value="'+i.label+'" data-kat="'+(i.kat||'')+'">'+i.label+'</option>').join('')+'</select>'+
         '<input type="number" class="bulk-qty" min="1" max="500" value="1" style="flex:1">'+
         '<button type="button" onclick="this.parentElement.remove();updateBulkSummary()" style="background:none;border:1px solid var(--border-oxblood);color:var(--oxblood-bright);width:32px;height:32px;cursor:pointer">✕</button>';
+      if(bulkSekce==='chemky'){
+        wrap.style.flexWrap='wrap';
+        wrap.insertAdjacentHTML('beforeend','<select class="bulk-zdroj" style="flex:2"><option value="">Bez ceny</option><option value="vyrobni">Cena z varny</option><option value="vlastni">Vlastní cena celkem</option></select><input type="number" class="bulk-cena" min="0" placeholder="Částka" style="flex:1"><select class="bulk-mena" style="flex:1"><option value="PESOS">₱</option><option value="USD">$</option></select>');
+        const z=wrap.querySelector('.bulk-zdroj'),sync=()=>wrap.querySelectorAll('.bulk-cena,.bulk-mena').forEach(e=>e.style.display=z.value==='vlastni'?'':'none');
+        z.addEventListener('change',sync);sync();
+      }
       document.getElementById('bulk-rows').appendChild(wrap);
       wrap.querySelector('.bulk-qty').addEventListener('input',updateBulkSummary);
       wrap.querySelector('.bulk-item').addEventListener('change',updateBulkSummary);
@@ -1410,13 +1442,16 @@ function renderDashboard(req, data) {
           polozka:sel.value,
           mnozstvi:r.querySelector('.bulk-qty').value,
           kategorie:sel.selectedOptions[0].dataset.kat||undefined,
+          cenaZdroj:r.querySelector('.bulk-zdroj')?.value,
+          cenaVlastni:r.querySelector('.bulk-cena')?.value,
+          cenaVlastniMena:r.querySelector('.bulk-mena')?.value,
         };
       });
       const btn=document.getElementById('bulkConfirmBtn');
       btn.disabled=true;btn.textContent='Odesílám…';
       const r=await post('/api/sklad/bulk',{sekce:bulkSekce,typ:bulkTyp,items});
       btn.disabled=false;btn.textContent='Potvrdit zápis';
-      if(r.ok){showToast('Hromadný zápis uložen ('+r.count+' položek)');closeBulkModal();flashActivePanel();refreshSkladData();}
+      if(r.ok){showToast(r.ucetChyba||'Hromadný zápis uložen ('+r.count+' položek)',!!r.ucetChyba);closeBulkModal();flashActivePanel();refreshSkladData();}
       else showToast(r.error,true);
     }
 
