@@ -4901,7 +4901,33 @@ app.get('/rodokmen', requireAuth, (req, res) => res.send(renderRodokmen(req)));
 app.get('/prehled', requireAuth, (req, res) => res.send(renderPrehled(req)));
 app.get('/vyznamenani', requireAuth, (req, res) => res.send(renderVyznamenani(req)));
 app.get('/audit-me', requireAuth, (req, res) => res.send(renderAuditMe(req)));
-app.get('/informace', requireAuth, (req, res) => res.send(renderInformace(req)));
+// Informace o skupinách; původní poznámky zůstávají na /informace/puvodni
+const SKUPINY_FILE = path.join(DATA_DIR, 'skupiny.json');
+const nactiSkupiny = () => fs.existsSync(SKUPINY_FILE) ? JSON.parse(fs.readFileSync(SKUPINY_FILE, 'utf8')) : [];
+const ulozSkupiny = d => { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SKUPINY_FILE, JSON.stringify(d)); };
+app.get('/informace/puvodni', requireAuth, (req, res) => res.send(renderInformace(req)));
+app.get('/informace', requireAuth, requireAccess('informace'), (req, res) => res.send(require('./views/skupiny')(req)));
+app.get('/api/skupiny', requireAuth, requireAccess('informace'), (req, res) => res.json({ ok: true, skupiny: nactiSkupiny() }));
+app.post('/api/skupiny', requireAuth, requireAccess('informace'), (req, res) => {
+  const b = req.body || {}, t = (v, max) => String(v || '').trim().slice(0, max);
+  const g = {
+    id: t(b.id, 40) || Date.now().toString(36),
+    nazev: t(b.nazev, 80), vztah: ['pratelsky', 'obchodni', 'neutralni', 'nepratelsky'].includes(b.vztah) ? b.vztah : 'neutralni',
+    cisla: t(b.cisla, 2000), podniky: t(b.podniky, 2000), poznamky: t(b.poznamky, 6000),
+    fotky: (Array.isArray(b.fotky) ? b.fotky : []).filter(f => typeof f === 'string' && f.startsWith('data:image/jpeg;base64,') && f.length < 600000).slice(0, 6),
+    upravil: req.session.icName, upraveno: new Date().toISOString(),
+  };
+  if (!g.nazev) return res.json({ ok: false, error: 'Chybí název skupiny' });
+  const list = nactiSkupiny(), i = list.findIndex(x => x.id === g.id);
+  if (i < 0) list.push(g); else list[i] = g;
+  ulozSkupiny(list);
+  res.json({ ok: true });
+});
+app.delete('/api/skupiny/:id', requireAuth, requireAccess('informace'), (req, res) => {
+  if (req.session.accessLevel !== 1) return res.status(403).json({ ok: false, error: 'Mazat smí jen Founder/Council' });
+  ulozSkupiny(nactiSkupiny().filter(x => x.id !== req.params.id));
+  res.json({ ok: true });
+});
 app.get('/denik', requireAuth, (req, res) => res.send(renderDenik(req)));
 app.get('/garaz', requireAuth, (req, res) => res.send(renderGaraz(req)));
 app.get('/leaderboard', requireAuth, (req, res) => res.send(renderLeaderboard(req)));

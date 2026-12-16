@@ -159,7 +159,7 @@ function renderHome(req, data) {
         <div class="dash-date">${dateStr}</div>
       </div>
     </div>
-    ${require('../styles').rodinnyPrehled([['/sklad','Sklad','Zásoby a zápisy'],['/blackbook','Blackbook','Soukromé záznamy'],['/odvod','Odvod','Týdenní příspěvek'],['/nemovitosti','Majetek','Sídla rodiny']])}
+    ${require('../styles').rodinnyPrehled([['/sklad','Sklad','Zásoby a zápisy'],['/blackbook','Blackbook','Soukromé záznamy'],['/odvod','Odvod','Týdenní příspěvek'],['/nemovitosti','Majetek','Sídla rodiny']], true)}
 
     <div class="dash-online-bar">
       <span class="dash-online-dot"></span>
