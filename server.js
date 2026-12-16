@@ -320,15 +320,10 @@ function renderLegalHome(req) {
   </head><body>
   ${renderNav(req, 'home')}
   <main>
-    <div style="text-align:center;padding:2.2rem 0 2.6rem">
-      <img src="/seal.png" alt="VassClair" style="width:170px;margin-bottom:1.2rem;filter:drop-shadow(0 0 30px rgba(110,140,45,0.4))">
-      <div class="page-label">Caledonia · VassClair</div>
-      <h1 class="page-title" style="font-size:2.8rem">Vítej, ${escapeHtml((req.session.icName || '').split(' ')[0] || 'člene')}.</h1>
-      <p class="page-sub" style="max-width:560px;margin:0.8rem auto 0">Caledonia vznikla spojením rodin Sinclair a Vass. Tady najdeš vše, co je určeno pro tebe.</p>
-    </div>
-    <div class="nav-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:1rem;max-width:1000px;margin:0 auto">
-      ${tiles.map(t => `<a href="${t[0]}" class="nav-card" style="text-decoration:none;display:block"><div class="nav-card-title" style="font-size:1.25rem;margin-bottom:0.3rem">${t[1]}</div><div class="nav-card-desc">${t[2]}</div></a>`).join('')}
-    </div>
+    <div class="salon-hero"><div>Caledonia · VassClair</div>
+      <h1>Vítejte zpět, ${escapeHtml((req.session.icName || '').split(' ')[0] || 'člene')}.</h1>
+      <p>„Rodina drží pohromadě, i když svět padá.“</p></div>
+    ${require('./styles').rodinnyPrehled(tiles)}
   </main>
   </body></html>`;
 }
