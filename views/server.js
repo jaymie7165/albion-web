@@ -5052,6 +5052,11 @@ app.get('/odvod', requireAuth, (req, res) => {
   ${renderNav(req, 'odvod')}
   <main><h1 class="page-title">Odvod</h1><p class="page-sub">Týdenní příspěvek na rodinný účet.</p>
   <div class="card odvod-hero"><div id="castka" class="odvod-sum">…</div><p id="stav"></p><button id="pay" class="odvod-btn" hidden>Zaplatit a podepsat</button></div>
+  <div class="card" id="sprava" hidden><div class="card-header"><span class="card-title">Správa odvodu</span></div>
+    <p><button class="odvod-btn" id="prepnout"></button></p>
+    <p><label>Týdenní částka ($) <input type="number" id="nova" min="1"></label> <button class="odvod-btn" id="ulozit">Uložit částku</button></p>
+    <p><label>Skutečný stav účtu ($) <input type="number" id="zust" min="0"></label> <label>Za co <input id="duvod" maxlength="200" placeholder="např. nájem sídla"></label> <button class="odvod-btn" id="upravit">Upravit účet</button></p>
+    <p id="hlaska"></p></div>
   <div class="card"><div class="card-header"><span class="card-title">Tento týden</span><span class="card-badge" id="pocet"></span></div><div id="lide"></div></div></main>
   <script>(()=>{
   const $=id=>document.getElementById(id), usd=n=>Number(n||0).toLocaleString('cs-CZ')+' $';
@@ -5071,7 +5076,44 @@ app.get('/odvod', requireAuth, (req, res) => {
     catch(e){$('stav').textContent='Platbu se nepodařilo odeslat.';}
     $('pay').disabled=false;
   };
-  load();})();</script></body></html>`);
+  async function posli(url,method,body){
+    const d=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(()=>({ok:false}));
+    $('hlaska').textContent=d.ok?'Uloženo.':(d.error||'Nepovedlo se uložit.');
+    await sprava();await load();
+  }
+  async function sprava(){
+    const a=await fetch('/api/reserve-fund/admin').then(r=>r.json()).catch(()=>null);
+    if(!a||!a.ok)return;
+    const c=await (await fetch('/api/reserve-fund/config',{cache:'no-store'})).json();
+    $('sprava').hidden=false;$('nova').value=c.amount;
+    $('prepnout').textContent=c.enabled?'Vypnout odvod':'Spustit odvod';
+    $('prepnout').onclick=()=>posli('/api/reserve-fund/config','PUT',{enabled:!c.enabled});
+  }
+  $('ulozit').onclick=()=>posli('/api/reserve-fund/config','PUT',{amount:Number($('nova').value)});
+  $('upravit').onclick=()=>posli('/api/reserve-fund/ucet','POST',{zustatek:$('zust').value,duvod:$('duvod').value});
+  sprava();load();})();</script></body></html>`);
+});
+
+// Správa odvodu — stejné oprávnění jako přepínač v Auditu
+app.get('/api/reserve-fund/admin', requireAuth, requireAccess('audit'), (req, res, next) => req.session.accessLevel === 1 ? next() : res.status(403).json({ ok: false, error: 'Jen Founder/Council' }), (req, res) => res.json({ ok: true }));
+app.post('/api/reserve-fund/ucet', requireAuth, requireAccess('audit'), (req, res, next) => req.session.accessLevel === 1 ? next() : res.status(403).json({ ok: false, error: 'Jen Founder/Council' }), async (req, res) => {
+  const cil = Number(req.body.zustatek);
+  const duvod = String(req.body.duvod || '').trim().slice(0, 200);
+  if (req.body.zustatek === '' || !Number.isFinite(cil) || cil < 0 || cil > 50_000_000) return res.json({ ok: false, error: 'Neplatná částka' });
+  if (!duvod) return res.json({ ok: false, error: 'Napiš, za co se platilo nebo proč zůstatek měníš' });
+  try {
+    const rozdil = Math.round((cil - Number((await sheets.getAccountingSummary(RESERVE_FUND_SHEET_NAME)).usd)) * 100) / 100;
+    if (!Number.isFinite(rozdil)) throw new Error('neznámý zůstatek');
+    if (rozdil) {
+      const typ = rozdil > 0 ? 'PŘÍJEM' : 'VÝDAJ';
+      await sheets.appendRow(RESERVE_FUND_SHEET_NAME, [sheets.timestamp(), typ, Math.abs(rozdil), 'USD', duvod, req.session.icName]);
+      await discord.notifyAudit(RESERVE_FUND_SHEET_NAME, req.session.icName, req.session.discordUsername, `${typ} — SAD ${Math.abs(rozdil)} | ${duvod}`).catch(() => {});
+    }
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('[ODVOD ÚČET]', e.message);
+    res.status(502).json({ ok: false, error: 'Zápis do tabulky se nepovedl' });
+  }
 });
 
 app.get('/api/reserve-fund', requireAuth, async (req, res) => {
