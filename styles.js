@@ -837,6 +837,8 @@ function baseStyles() {
       .salon-dlazdice a{display:flex;flex-direction:column;justify-content:flex-end;min-height:200px;padding:1.2rem;text-decoration:none;border:1px solid var(--border-brass);color:var(--ivory);font-size:1.45rem;background:radial-gradient(circle at 70% 20%,var(--panel4),var(--noir) 75%)}
       .salon-dlazdice a:hover{border-color:var(--brass-bright)}
       .salon-dlazdice small{font-size:.95rem;color:var(--ivory-faint)}
+      body .salon-dlazdice a{background:linear-gradient(transparent 30%,rgba(0,0,0,.85)),var(--foto) center/cover,radial-gradient(circle at 70% 20%,var(--panel4),var(--noir) 75%)}
+      .salon-dlazdice svg{width:72px;height:72px;margin:auto;fill:none;stroke:var(--brass-bright);stroke-width:1;stroke-linecap:round;stroke-linejoin:round}
     </style>
     <script>document.addEventListener('DOMContentLoaded',()=>{
       const mark=()=>document.querySelectorAll('.typ-btn').forEach(b=>{
@@ -875,10 +877,19 @@ function baseStyles() {
 }
 
 // Statistiky a dlaždice na úvodní stránce (obě sekce)
+const IKONY = {
+  sklad: '<path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/>',
+  blackbook: '<path d="M6 3h13v18H6a2 2 0 01-2-2V5a2 2 0 012-2zM4 19a2 2 0 012-2h13M9 8h6"/>',
+  odvod: '<circle cx="12" cy="12" r="9"/><path d="M15 8.5c-1-1.5-6-1.5-6 1s6 2 6 4.5-5 3-6.5 1M12 5v14"/>',
+  nemovitosti: '<path d="M3 21h18M5 21V10l7-6 7 6v11M10 21v-6h4v6"/>',
+  garage: '<path d="M3 17v-5l3-6h12l3 6v5H3zM3 12h18M6 17v3M18 17v3"/>',
+  denik: '<path d="M4 20l4-1L20 7l-3-3L5 16zM14 7l3 3"/>',
+  rodokmen: '<path d="M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4"/>',
+};
 function rodinnyPrehled(dlazdice) {
   return `<div class="salon-staty">
     <div>Rodinný účet<b id="s-ucet">…</b></div><div>Nemovitosti<b id="s-nem">…</b></div><div>Vozy v garáži<b id="s-car">…</b></div></div>
-  <div class="salon-dlazdice">${dlazdice.map(d => `<a href="${d[0]}">${d[1]}<small>${d[2]}</small></a>`).join('')}</div>
+  <div class="salon-dlazdice">${dlazdice.map(d => `<a href="${d[0]}" style="--foto:url('/tile-${d[0].slice(1)}.jpg')"><svg viewBox="0 0 24 24">${IKONY[d[0].slice(1)] || ''}</svg>${d[1]}<small>${d[2]}</small></a>`).join('')}</div>
   <script>(()=>{
     const nacti=(url,id,fn)=>fetch(url).then(r=>r.json()).then(d=>{document.getElementById(id).textContent=fn(d);}).catch(()=>{document.getElementById(id).textContent='—';});
     const pocet=d=>(Array.isArray(d)?d:Object.values(d).find(Array.isArray)).length;
