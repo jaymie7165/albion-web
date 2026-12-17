@@ -5,12 +5,45 @@ const auditSouhrn = require('./audit-souhrn');
 
 const BOT_TOKEN = () => process.env.DISCORD_TOKEN;
 
-async function sendEmbed(channelId, embed) {
+// Které roomky dostávají místo textu obrázkovou kartu (a s jakým pozadím).
+// Oznámení, vysílačka a darkchat sem nepatří: web z nich čte text zpět.
+function kategorieKarty(channelId) {
+  const e = process.env;
+  return [
+    [e.CHANNEL_ZBRANE, 'zbrane'], [e.CHANNEL_NABOJE, 'zbrane'], [e.CHANNEL_WEED, 'weed'],
+    [e.CHANNEL_DROGY, 'drogy'], [kanalChemky(), 'chemky'], [e.CHANNEL_UCETNICTVI, 'ucetnictvi'],
+    [e.CHANNEL_GARAZ || '1518526763641212968', 'garaz'], [e.CHANNEL_BAZAR || '1524010210853916787', 'cenik'],
+    [e.CHANNEL_PERSONALNI, 'prehled-skladu'], [e.CHANNEL_POVYSENI, 'prehled-skladu'], [e.CHANNEL_VYZNAMENANI, 'prehled-skladu'],
+  ].find(([id]) => id === channelId)?.[1];
+}
+
+async function sendKarta(channelId, embed, kategorie) {
+  const png = await require('./karta').vykresli(embed, kategorie);
+  const form = new FormData();
+  form.append('payload_json', JSON.stringify({ attachments: [{ id: 0, filename: 'zapis.png', description: embed.title }] }));
+  form.append('files[0]', new Blob([png], { type: 'image/png' }), 'zapis.png');
+  const res = await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
+    method: 'POST', headers: { Authorization: `Bot ${BOT_TOKEN()}` }, body: form,
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status} ${await res.text()}`);
+}
+
+async function sendEmbed(channelId, embed, pingIds = []) {
   if (!channelId || !BOT_TOKEN()) return;
+  const styl = stylizuj(embed);
+  const kategorie = kategorieKarty(channelId);
+  if (kategorie && !pingIds.length && !embed.caledonia && !styl.image) {
+    try { await sendKarta(channelId, styl, kategorie); return true; }
+    catch (err) { console.error('[KARTA] Posílám obyčejnou zprávu:', err.message); }
+  }
   try {
     await axios.post(
       `https://discord.com/api/v10/channels/${channelId}/messages`,
-      { embeds: [stylizuj(embed)] },
+      {
+        embeds: [styl],
+        content: pingIds.length ? pingIds.map(id => `<@${id}>`).join(' ') : undefined,
+        allowed_mentions: { users: pingIds.slice(0, 100) },
+      },
       { headers: { Authorization: `Bot ${BOT_TOKEN()}`, 'Content-Type': 'application/json' } }
     );
     return true;
@@ -847,6 +880,7 @@ async function notifyReserveFundDluznici(weekKey, jmena) {
   const channelId = process.env.CHANNEL_UCETNICTVI || process.env.CHANNEL_AUDIT;
   if (!channelId || !jmena || !jmena.length) return;
   await sendEmbed(channelId, {
+    caledonia: true,
     title: '⚠️ RESERVE FUND — NEZAPLACENO',
     color: 0xE8A33D,
     author: EVELYN_AUTHOR,
@@ -900,7 +934,32 @@ async function getMemberRoles(discordId) {
   }
 }
 
+// 30 minut před dozráním, s pingem toho, kdo odpočet založil.
+async function notifyWeedZraje(timer, discordId) {
+  return sendEmbed(process.env.CHANNEL_WEED, {
+    title: 'Sklizeň se blíží',
+    description: `Rostliny dozrají <t:${Math.floor(timer.endsAt / 1000)}:R>. Dovoluji si připomenout.`,
+    fields: [
+      { name: 'Postal', value: String(timer.postal), inline: true },
+      { name: 'Počet rostlin', value: String(timer.plants), inline: true },
+      { name: 'Zasadil/a', value: timer.icName || timer.createdBy, inline: true },
+    ],
+    timestamp: new Date().toISOString(),
+  }, discordId ? [discordId] : []);
+}
+
+async function notifyOdvodPripominka(jmena, pingIds, castka) {
+  return sendEmbed(process.env.CHANNEL_ODVOD || '1569287441171349514', {
+    caledonia: true,
+    title: 'Připomínka odvodu',
+    description: `Dobrý večer. Dnes je splatnost týdenního odvodu **$${castka}**. Zaplatit a podepsat ho můžete na webu v sekci Odvod.`,
+    fields: [{ name: 'Zatím neuhradili', value: jmena.join('\n').slice(0, 1000) }],
+    timestamp: new Date().toISOString(),
+  }, pingIds);
+}
+
 module.exports = {
+  notifyWeedZraje, notifyOdvodPripominka,
   notifyZbrane, notifyWeed, notifyDrogy, notifyChemky, notifyGarage, notifyUcet, notifySmena,
   notifyBulkSklad, notifyVyroba, notifyPovyseni, notifyVyznamenani, notifyVyznamenaniRucne, notifyPersonalni, notifyRegistrace,
   notifyTydenniSouhrn, notifyAudit, checkNizkaZasoba, sendOnboardingDM, sendAnnouncement,

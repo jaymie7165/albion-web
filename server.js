@@ -2510,7 +2510,7 @@ async function refreshSessionRoles(req) {
     const fromLabel = RANK_LABEL[req.session.realAccessLevel] || '—';
     const toLabel   = RANK_LABEL[newLevel] || '—';
     try { db.addPromotion(req.session.userId, req.session.realAccessLevel, newLevel, fromLabel, toLabel); } catch(e){}
-    try { await discord.notifyPovyseni(fromLabel, toLabel, req.session.icName || req.session.discordUsername, req.session.discordUsername); } catch(e){ console.error('[POVYSENI]', e.message); }
+    // Zápis na Discord posílá jen bot (utils/onboarding.js), ať není dvakrát.
   }
 
   req.session.realAccessLevel = newLevel;
@@ -3260,6 +3260,14 @@ app.get('/api/garage', requireAuth, (req, res) => {
   let cars = loadGarage().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   if (req.session.scope === 'legal') cars = cars.filter(c => c.verejne === true);   // Legál vidí jen veřejné vozy
   res.json({ ok: true, cars });
+});
+
+app.get('/api/bot/cenik', (req, res) => {
+  const key = req.headers['x-bot-key'];
+  if (!key || key !== process.env.BOT_API_KEY) {
+    return res.status(401).json({ ok: false, error: 'Neautorizováno' });
+  }
+  res.json({ ok: true, cenik: loadCenik() });
 });
 
 app.get('/api/bot/garage', (req, res) => {
@@ -5331,6 +5339,38 @@ function checkReserveFundAfterWeekend() {
 }
 setInterval(checkReserveFundAfterWeekend, 30 * 60 * 1000);
 setTimeout(checkReserveFundAfterWeekend, 20 * 1000);
+
+// ── PŘIPOMÍNKY: sklizeň 30 minut předem, odvod v neděli od 18:00 ────────────
+const ODVOD_PRIPOMINKA_FILE = path.join(DATA_DIR, 'odvod-pripominka.json');
+let pripominkyBezi = false;
+async function zkontrolujPripominky() {
+  if (pripominkyBezi) return;
+  pripominkyBezi = true;
+  try {
+    const now = Date.now();
+    for (const t of loadWeedTimers()) {
+      if (t.upozorneno || t.endsAt <= now || t.endsAt - now > 30 * 60 * 1000) continue;
+      const u = db.findByIcName(t.createdBy);
+      if (!(await discord.notifyWeedZraje(t, u && u.discord_id))) continue;
+      const timers = loadWeedTimers();   // znovu načíst, mezitím se mohly změnit
+      const x = timers.find(y => y.id === t.id);
+      if (x) { x.upozorneno = true; saveWeedTimers(timers); }
+    }
+
+    const praha = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Prague' }));
+    if (praha.getDay() !== 0 || praha.getHours() < 18 || !reserveFundEnabled()) return;
+    const week = getReserveWeekKey();
+    let last = null;
+    try { last = JSON.parse(fs.readFileSync(ODVOD_PRIPOMINKA_FILE, 'utf8')).week; } catch {}
+    if (last === week) return;
+    const paid = new Set(loadReserveFund().filter(r => r.weekKey === week).map(r => r.icName));
+    const dluzi = db.prepare('SELECT * FROM users').all().filter(u => u.ic_name && !u.is_associate && !paid.has(u.ic_name));
+    if (dluzi.length && !(await discord.notifyOdvodPripominka(dluzi.map(u => u.ic_name), dluzi.map(u => u.discord_id).filter(Boolean), getReserveFundAmount()))) return;
+    writeJsonAtomic(ODVOD_PRIPOMINKA_FILE, { week });
+  } catch (e) { console.error('[PRIPOMINKY]', e.message); }
+  finally { pripominkyBezi = false; }
+}
+setInterval(zkontrolujPripominky, 60 * 1000);
 
 // ── AUTOMATICKÝ TÝDENNÍ SOUHRN BLACKBOOKU DO DISCORDU ───────────────────────
 async function sendWeeklyBlackbookSummary() {

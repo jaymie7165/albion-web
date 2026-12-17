@@ -25,11 +25,12 @@ function cisloSpisu() {
 }
 
 function stylizuj(embed) {
-  const e = { ...embed };
+  const { caledonia, ...e } = embed;
   const nadpis = bezEmoji(e.title);
-  e.author = { name: AUTOR };
+  if (e.description) e.description = e.description.replace(/(\*\*\. )(\p{Ll})/u, (_, a, b) => a + b.toUpperCase());
+  e.author = { name: caledonia ? 'CALEDONIA  ·  Rodinná kancelář' : AUTOR };
   if (nadpis) e.title = nadpis.toUpperCase();
-  e.color = ODCHOZI.test(nadpis) ? VINOVA : ZLATA;
+  e.color = caledonia ? 0x56682B : ODCHOZI.test(nadpis) ? VINOVA : ZLATA;
   if (e.fields) e.fields = e.fields.map(f => ({ ...f, name: bezEmoji(f.name) || '\u200B' }));
   const puvodni = e.footer?.text || '';
   const dodatek = /^(Zveřejnil|Přidáno)/.test(puvodni) ? `  ·  ${puvodni}` : '';
