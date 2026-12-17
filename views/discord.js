@@ -5,12 +5,16 @@ const auditSouhrn = require('./audit-souhrn');
 
 const BOT_TOKEN = () => process.env.DISCORD_TOKEN;
 
-async function sendEmbed(channelId, embed) {
+async function sendEmbed(channelId, embed, pingIds = []) {
   if (!channelId || !BOT_TOKEN()) return;
   try {
     await axios.post(
       `https://discord.com/api/v10/channels/${channelId}/messages`,
-      { embeds: [stylizuj(embed)] },
+      {
+        embeds: [stylizuj(embed)],
+        content: pingIds.length ? pingIds.map(id => `<@${id}>`).join(' ') : undefined,
+        allowed_mentions: { users: pingIds.slice(0, 100) },
+      },
       { headers: { Authorization: `Bot ${BOT_TOKEN()}`, 'Content-Type': 'application/json' } }
     );
     return true;
@@ -847,6 +851,7 @@ async function notifyReserveFundDluznici(weekKey, jmena) {
   const channelId = process.env.CHANNEL_UCETNICTVI || process.env.CHANNEL_AUDIT;
   if (!channelId || !jmena || !jmena.length) return;
   await sendEmbed(channelId, {
+    caledonia: true,
     title: '⚠️ RESERVE FUND — NEZAPLACENO',
     color: 0xE8A33D,
     author: EVELYN_AUTHOR,
@@ -900,7 +905,32 @@ async function getMemberRoles(discordId) {
   }
 }
 
+// 30 minut před dozráním, s pingem toho, kdo odpočet založil.
+async function notifyWeedZraje(timer, discordId) {
+  return sendEmbed(process.env.CHANNEL_WEED, {
+    title: 'Sklizeň se blíží',
+    description: `Rostliny dozrají <t:${Math.floor(timer.endsAt / 1000)}:R>. Dovoluji si připomenout.`,
+    fields: [
+      { name: 'Postal', value: String(timer.postal), inline: true },
+      { name: 'Počet rostlin', value: String(timer.plants), inline: true },
+      { name: 'Zasadil/a', value: timer.icName || timer.createdBy, inline: true },
+    ],
+    timestamp: new Date().toISOString(),
+  }, discordId ? [discordId] : []);
+}
+
+async function notifyOdvodPripominka(jmena, pingIds, castka) {
+  return sendEmbed(process.env.CHANNEL_ODVOD || '1569287441171349514', {
+    caledonia: true,
+    title: 'Připomínka odvodu',
+    description: `Dobrý večer. Dnes je splatnost týdenního odvodu **$${castka}**. Zaplatit a podepsat ho můžete na webu v sekci Odvod.`,
+    fields: [{ name: 'Zatím neuhradili', value: jmena.join('\n').slice(0, 1000) }],
+    timestamp: new Date().toISOString(),
+  }, pingIds);
+}
+
 module.exports = {
+  notifyWeedZraje, notifyOdvodPripominka,
   notifyZbrane, notifyWeed, notifyDrogy, notifyChemky, notifyGarage, notifyUcet, notifySmena,
   notifyBulkSklad, notifyVyroba, notifyPovyseni, notifyVyznamenani, notifyVyznamenaniRucne, notifyPersonalni, notifyRegistrace,
   notifyTydenniSouhrn, notifyAudit, checkNizkaZasoba, sendOnboardingDM, sendAnnouncement,
