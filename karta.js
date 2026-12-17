@@ -7,6 +7,11 @@ GlobalFonts.registerFromPath(path.join(__dirname, 'fonts', 'EBGaramond.ttf'), 'G
 
 const W = 1000, P = 64;
 const ZLATA = '#C9A45C', TEXT = '#EDE6D3', TLUMENA = '#A9A58E';
+// Která dlaždice z public/ slouží jako pozadí pro kterou kategorii
+const DLAZDICE = {
+  zbrane: 'sklad', weed: 'sklad', drogy: 'sklad', chemky: 'sklad', cenik: 'sklad',
+  ucetnictvi: 'odvod', garaz: 'garage', 'prehled-skladu': 'rodokmen',
+};
 const cisti = (s) => String(s || '')
   .replace(/[\p{Extended_Pictographic}\uFE0F\u200D\u200B]/gu, '')
   .replace(/\*\*|__|`|^> ?/gm, '')
@@ -103,12 +108,9 @@ async function vykresli(embed, kategorie) {
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#10130B';
   ctx.fillRect(0, 0, W, H);
-  let pozadi = null;
-  for (const pripona of ['png', 'jpg', 'jpeg', 'webp']) {
-    pozadi = await obrazek(`tiles-${kategorie}.${pripona}`);
-    if (pozadi) break;
-  }
-  if (!pozadi) console.warn(`[KARTA] Chybí pozadí public/tiles-${kategorie} (png/jpg/webp).`);
+  const dlazdice = DLAZDICE[kategorie] || 'sklad';
+  const pozadi = await obrazek(`tile-${dlazdice}.jpg`);
+  if (!pozadi) console.warn(`[KARTA] Chybí pozadí public/tile-${dlazdice}.jpg`);
   if (pozadi) {
     const k = Math.max(W / pozadi.width, H / pozadi.height);
     ctx.drawImage(pozadi, W - pozadi.width * k, (H - pozadi.height * k) / 2, pozadi.width * k, pozadi.height * k);
