@@ -1,19 +1,22 @@
 // discord.js — posílá zprávy do Discord kanálů při akcích z webu
 const axios = require('axios');
+const { stylizuj } = require('./obsidian-styl');
+const auditSouhrn = require('./audit-souhrn');
 
 const BOT_TOKEN = () => process.env.DISCORD_TOKEN;
 
 async function sendEmbed(channelId, embed) {
   if (!channelId || !BOT_TOKEN()) return;
-  if (ALBION_SEAL_URL && !embed.thumbnail) embed.thumbnail = { url: ALBION_SEAL_URL };
   try {
     await axios.post(
       `https://discord.com/api/v10/channels/${channelId}/messages`,
-      { embeds: [embed] },
+      { embeds: [stylizuj(embed)] },
       { headers: { Authorization: `Bot ${BOT_TOKEN()}`, 'Content-Type': 'application/json' } }
     );
+    return true;
   } catch (err) {
-    console.error('[DISCORD] Chyba odeslání embedu:', err.response?.data || err.message);
+    console.error(`[DISCORD] Chyba odeslání embedu do kanálu ${channelId}:`, err.response?.data || err.message);
+    return false;
   }
 }
 
@@ -45,7 +48,7 @@ async function dmUser(discordId, content) {
 // admin reset hesla jinému členovi.
 async function sendPasswordResetDM(discordId, icName, tempPassword) {
   const jmeno = icName ? `${icName}, v` : 'V';
-  const content = `${jmeno}yžádal/a jsi si (nebo ti bylo vedením vystaveno) nové heslo do rejstříku Caledonie.\n\n` +
+  const content = `${jmeno}yžádal/a jsi si (nebo ti bylo vedením vystaveno) nové heslo do rejstříku Obsidian.\n\n` +
     `Tvé nové dočasné heslo je: **${tempPassword}**\n\n` +
     `Přihlas se jím a co nejdřív si ho v sekci **Profil → Změna hesla** změň za vlastní.`;
   return dmUser(discordId, content);
@@ -55,9 +58,10 @@ async function sendPasswordResetDM(discordId, icName, tempPassword) {
 // OSOBNOST EVELYN ASHCROFT — sdílená filozofie s Discord botem
 // ══════════════════════════════════════════════════════════════════════
 
-const EVELYN_AUTHOR = { name: '✦  Evelyn Ashcroft  ·  Sekretariát Caledonie' };
+const EVELYN_AUTHOR = { name: '✦  Evelyn Ashcroft  ·  Sekretariát Obsidian' };
 
-const ALBION_SEAL_URL = process.env.ALBION_SEAL_URL || null;
+// Chemky: když proměnná chybí, použije se ID roomky.
+const kanalChemky = () => process.env.CHANNEL_CHEMKY || '1515122107783057439';
 
 function sezonniObdobi() {
   const dnes = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Prague' });
@@ -194,7 +198,7 @@ const KANAL_PODLE_SEKCE = {
   zbrane: () => process.env.CHANNEL_ZBRANE,
   weed:   () => process.env.CHANNEL_WEED,
   drogy:  () => process.env.CHANNEL_DROGY,
-  chemky: () => process.env.CHANNEL_CHEMKY,
+  chemky: kanalChemky,
 };
 
 const POSLEDNI_UPOZORNENI = new Map();
@@ -325,7 +329,7 @@ async function notifyDrogy(typ, droga, mnozstvi, vyroba, prodej, uzivatel, acces
 }
 
 async function notifyChemky(typ, chemikalie, mnozstvi, uzivatel, accessLevel) {
-  const channelId = process.env.CHANNEL_CHEMKY;
+  const channelId = kanalChemky();
   const color = typ === 'VKLAD' ? 0x00FF88 : 0xFF4444;
   const fields = [
     { name: 'Chemikálie', value: chemikalie, inline: true },
@@ -404,58 +408,18 @@ async function notifySmena(smer, castka, vysledek, uzivatel) {
   });
 }
 
+// Audit se neposílá po jednom; sbírá se do denní uzávěrky (audit-souhrn.js).
 async function notifyAudit(akce, uzivatel, discordUsername, detail) {
-  const channelId = process.env.CHANNEL_AUDIT;
-  if (!channelId) {
-    console.error('[DISCORD] CHANNEL_AUDIT není nastaven v .env!');
-    return;
-  }
-
-  const detailUpper = (detail || '').toUpperCase();
-  const isVklad = detailUpper.startsWith('VKLAD') || detailUpper.startsWith('PŘÍJEM');
-  const isVyber = detailUpper.startsWith('VÝBĚR') || detailUpper.startsWith('VÝDAJ');
-  const isZruseno = detailUpper.startsWith('ZRUŠENO');
-  const color = isZruseno ? 0x99AAB5 : isVklad ? 0x57F287 : isVyber ? 0xED4245 : 0x5865F2;
-
-  // Reserve Fond (samostatný účet, viz sheets.getAccountingSummary('Reserve Fond'))
-  // má vlastní ikonu, ať je v Auditu na první pohled jasně odlišený od hlavního
-  // účtu 'Účetnictví' a nepůsobí to jako duplicitní/pomíchaný záznam.
-  const ikonySekcí = { 'Zbraně': '🔫', 'Weed': '🌿', 'Drogy': '💊', 'Chemky': '⚗️', 'Účetnictví': '💰', 'Reserve Fond': '🏦' };
-  const ikona = ikonySekcí[akce] || '📋';
-
-  const now = new Date();
-  const casText = now.toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-
-  const [typAkce, ...zbytek] = (detail || '').split(' — ');
-  const zbytekText = zbytek.join(' — ');
-
-  const fields = [
-    { name: '📁 Sekce', value: `${ikona} ${akce}`, inline: true },
-    { name: '⚡ Akce', value: typAkce || detail, inline: true },
-    { name: '🕐 Čas', value: casText, inline: true },
-  ];
-  if (zbytekText) fields.push({ name: '📝 Detail', value: zbytekText, inline: false });
-  fields.push({ name: '👤 Provedl', value: discordUsername ? `${uzivatel}\n(@${discordUsername})` : uzivatel, inline: true });
-
-  try {
-    await sendEmbed(channelId, {
-      title: isZruseno ? '↩️ VRÁCENO ZPĚT' : isVklad ? `✅ VKLAD / PŘÍJEM` : isVyber ? `❌ VÝBĚR / VÝDAJ` : `📋 ZÁZNAM`,
-      color,
-      fields,
-      timestamp: new Date().toISOString(),
-    });
-    console.log(`[DISCORD] Audit odeslan: ${akce} — ${uzivatel}`);
-  } catch (err) {
-    console.error('[DISCORD] notifyAudit selhal:', err.message);
-  }
+  auditSouhrn.pridej(akce, uzivatel, detail);
 }
+auditSouhrn.spust(embed => sendEmbed(process.env.CHANNEL_AUDIT, embed));
 
 async function notifyBulkSklad(sekce, typ, items, uzivatel) {
   const channelMap = {
     zbrane: process.env.CHANNEL_ZBRANE,
     weed:   process.env.CHANNEL_WEED,
     drogy:  process.env.CHANNEL_DROGY,
-    chemky: process.env.CHANNEL_CHEMKY,
+    chemky: kanalChemky(),
   };
   const ikonyMap = { zbrane: '🔫', weed: '🌿', drogy: '💊', chemky: '⚗️' };
   const channelId = channelMap[sekce];
@@ -480,7 +444,7 @@ async function notifyBulkSklad(sekce, typ, items, uzivatel) {
 // Dokončená výrobní várka (odečet surovin + zápis hotového produktu) — jeden
 // souhrnný embed do kanálu chemikálií, ať to nezaplaví kanál desítkami zápisů.
 async function notifyVyroba(batches, spotrebovano, outputItem, vyrobenoQty, uzivatel, accessLevel) {
-  const channelId = process.env.CHANNEL_CHEMKY;
+  const channelId = kanalChemky();
   const seznam = Object.entries(spotrebovano).map(([item, qty]) => `• ${item} — ${qty} ks`).join('\n');
   await sendEmbed(channelId, {
     title: `⚗️ VÝROBA DOKONČENA (web) — ${batches}× várka`,
@@ -608,8 +572,8 @@ async function sendOnboardingDM(discordId, icName) {
     const channelId = dmChannel.data.id;
 
     const zpravy = [
-      `Vítejte v Caledonie${icName ? `, ${icName}` : ''}! Jsem Evelyn Ashcroft a starám se o administrativní chod organizace — ceník, sklad, garáž a spoustu dalšího najdete na webovém rozhraní.`,
-      `Pár tipů na začátek: aktuální ceník najdete v sekci **Ceník** na aplikaci. Zápisy do skladu (zbraně, weed, drogy, chemikálie) se dělají výhradně přes interní aplikaci Caledonie — tento kanál slouží jako živá kronika toho, co se v organizaci děje.`,
+      `Vítejte v Obsidianu${icName ? `, ${icName}` : ''}! Jsem Evelyn Ashcroft a starám se o administrativní chod organizace — ceník, sklad, garáž a spoustu dalšího najdete na webovém rozhraní.`,
+      `Pár tipů na začátek: aktuální ceník najdete v sekci **Ceník** na aplikaci. Zápisy do skladu (zbraně, weed, drogy, chemikálie) se dělají výhradně přes interní aplikaci Obsidian — tento kanál slouží jako živá kronika toho, co se v organizaci děje.`,
       `Pokud si nebudete s něčím jistí, obraťte se na Senior Membera nebo výše — a přeji vám v organizaci mnoho úspěchů.`,
     ];
 
