@@ -951,11 +951,11 @@ app.post('/api/rodokmen/export-discord', requireAuth, async (req, res) => {
   const buffer = Buffer.from(m[2], 'base64');
   if (buffer.length > 7.8 * 1024 * 1024) return res.json({ ok: false, error: 'Obrázek je pro Discord příliš velký (max ~8 MB) — zvol nižší rozlišení nebo menší pohled.' });
   const note = optText(req.body.caption, 300) || '';
-  const content = `🌳 **Rodokmen Caledonie** — odeslal/a ${req.session.icName}${note ? '\n' + note : ''}`;
+  const content = `🌳 **Rodokmen Obsidianu** — odeslal/a ${req.session.icName}${note ? '\n' + note : ''}`;
   try {
     const form = new FormData();
     form.append('payload_json', JSON.stringify({ content, allowed_mentions: { parse: [] } }));
-    form.append('files[0]', new Blob([buffer], { type: ext === 'png' ? 'image/png' : 'image/jpeg' }), `rodokmen-caledonia.${ext}`);
+    form.append('files[0]', new Blob([buffer], { type: ext === 'png' ? 'image/png' : 'image/jpeg' }), `rodokmen-obsidian.${ext}`);
     const r = await fetch(`https://discord.com/api/v10/channels/${channel}/messages`, { method: 'POST', headers: { Authorization: `Bot ${process.env.DISCORD_TOKEN}` }, body: form });
     if (!r.ok) {
       const t = await r.text().catch(() => '');
@@ -1383,7 +1383,7 @@ async function checkStockMilestone(sekce, sheetName) {
         await discord.notifyVyznamenani(
           `Milník — ${SEKCE_LABEL[sekce] || sekce}`,
           `${SEKCE_LABEL[sekce] || sekce} poprvé přesáhl **${hranice.toLocaleString('cs-CZ')} ks** celkem.`,
-          'Organizace Caledonia', null,
+          'Organizace Obsidian', null,
         );
         return;
       }
@@ -1407,7 +1407,7 @@ async function checkPenizeMilestone() {
           await discord.notifyVyznamenani(
             `Milník — Pokladna (${mena.toUpperCase()})`,
             `Pokladna organizace poprvé přesáhla **${symbol}${hranice.toLocaleString('cs-CZ')}**.`,
-            'Organizace Caledonia', null,
+            'Organizace Obsidian', null,
           );
           break;
         }

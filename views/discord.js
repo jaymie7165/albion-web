@@ -1,52 +1,68 @@
 // discord.js — posílá zprávy do Discord kanálů při akcích z webu
 const axios = require('axios');
+const { stylizuj } = require('./obsidian-styl');
+const auditSouhrn = require('./audit-souhrn');
 
 const BOT_TOKEN = () => process.env.DISCORD_TOKEN;
 
 async function sendEmbed(channelId, embed) {
   if (!channelId || !BOT_TOKEN()) return;
-  if (ALBION_SEAL_URL && !embed.thumbnail) embed.thumbnail = { url: ALBION_SEAL_URL };
   try {
     await axios.post(
       `https://discord.com/api/v10/channels/${channelId}/messages`,
-      { embeds: [embed] },
+      { embeds: [stylizuj(embed)] },
       { headers: { Authorization: `Bot ${BOT_TOKEN()}`, 'Content-Type': 'application/json' } }
     );
+    return true;
   } catch (err) {
-    console.error('[DISCORD] Chyba odeslání embedu:', err.response?.data || err.message);
+    console.error(`[DISCORD] Chyba odeslání embedu do kanálu ${channelId}:`, err.response?.data || err.message);
+    return false;
   }
+}
+
+// ── PŘÍMÁ SOUKROMÁ ZPRÁVA (DM) ──────────────────────────────────────────────
+// Obecný pomocník pro odeslání DM konkrétnímu Discord uživateli — používá se
+// pro reset hesla i pro upozornění prodávajícího v Bazaru na nového zájemce.
+async function dmUser(discordId, content) {
+  if (!discordId || !BOT_TOKEN()) return false;
+  try {
+    const dmChannel = await axios.post(
+      'https://discord.com/api/v10/users/@me/channels',
+      { recipient_id: discordId },
+      { headers: { Authorization: `Bot ${BOT_TOKEN()}`, 'Content-Type': 'application/json' } }
+    );
+    await axios.post(
+      `https://discord.com/api/v10/channels/${dmChannel.data.id}/messages`,
+      { content },
+      { headers: { Authorization: `Bot ${BOT_TOKEN()}`, 'Content-Type': 'application/json' } }
+    );
+    return true;
+  } catch (err) {
+    console.error('[DISCORD] DM se nepodařilo odeslat (uživatel může mít vypnuté DM):', err.response?.data || err.message);
+    return false;
+  }
+}
+
+// Odešle nově vygenerované (dočasné) heslo přes DM — používá se jak pro
+// "Zapomenuté heslo" (server.js /auth/callback, action=forgot), tak pro
+// admin reset hesla jinému členovi.
+async function sendPasswordResetDM(discordId, icName, tempPassword) {
+  const jmeno = icName ? `${icName}, v` : 'V';
+  const content = `${jmeno}yžádal/a jsi si (nebo ti bylo vedením vystaveno) nové heslo do rejstříku Obsidian.\n\n` +
+    `Tvé nové dočasné heslo je: **${tempPassword}**\n\n` +
+    `Přihlas se jím a co nejdřív si ho v sekci **Profil → Změna hesla** změň za vlastní.`;
+  return dmUser(discordId, content);
 }
 
 // ══════════════════════════════════════════════════════════════════════
 // OSOBNOST EVELYN ASHCROFT — sdílená filozofie s Discord botem
-// (viz utils/helpers.js a utils/registry.js v repu bota). Bot posílá
-// embedy jen na základě webhooků, ale VĚTŠINA reálného provozu (sklad,
-// účetnictví, garáž...) jde přímo odsud, z webu — a Evelyn má znít stejně
-// živě, ať zápis přijde odkudkoliv. Vizuál embedů (barvy/tituly/fields)
-// se neměnil, přibyla jen osobnostní vrstva (description + author).
 // ══════════════════════════════════════════════════════════════════════
 
-const EVELYN_AUTHOR = { name: '✦  Evelyn Ashcroft  ·  Sekretariát Caledonie' };
+const EVELYN_AUTHOR = { name: '✦  Evelyn Ashcroft  ·  Sekretariát Obsidian' };
 
-// ── Pečeť Albionu (thumbnail) — stejný princip jako v botovi (helpers.js) ──
-// Dokud nemáte hostovaný obrázek erbu, zůstává vypnuté. Nastavte na
-// Railway ALBION_SEAL_URL a projeví se to automaticky ve všech embedech.
-const ALBION_SEAL_URL = process.env.ALBION_SEAL_URL || null;
+// Chemky: když proměnná chybí, použije se ID roomky.
+const kanalChemky = () => process.env.CHANNEL_CHEMKY || '1515122107783057439';
 
-// ── Nálada dne — STEJNÝ algoritmus jako bot (utils/helpers.js::denniNalada) ──
-// Obě strany (bot i web) počítají náladu ze stejného seedu (dnešní datum),
-// takže i když jde o dva nezávislé procesy, jejich "nálada" je ten samý den
-// konzistentní — to je nejvíc, co lze udělat bez sdíleného balíčku (viz
-// diskuse o konsolidaci hlasu bota a webu).
-const NALADY_DNE = ['klidná', 'čilá', 'mírně zamyšlená', 'soustředěná', 'dobře naladěná', 'pracovitá'];
-function denniNalada() {
-  const dnes = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Prague' });
-  let seed = 0;
-  for (let i = 0; i < dnes.length; i++) seed = (seed * 31 + dnes.charCodeAt(i)) >>> 0;
-  return NALADY_DNE[seed % NALADY_DNE.length];
-}
-
-// ── Sezónní období — stejná logika jako bot ────────────────────────────
 function sezonniObdobi() {
   const dnes = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Prague' });
   const [, mesicStr, denStr] = dnes.split('-');
@@ -67,9 +83,6 @@ const SEZONNI_FRAZE = {
   ],
 };
 
-// Motiv, který se má opakovat napříč kanály — malá "podpisová" kontinuita.
-const MOTTO = 'Vedu záznamy, abyste vy mohli vést organizaci.';
-
 function pozdrav() {
   const hodina = parseInt(
     new Date().toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', hour12: false })
@@ -84,8 +97,6 @@ function nahodna(pole) {
   return pole[Math.floor(Math.random() * pole.length)];
 }
 
-// Rotující banky frází — jedna kategorie akce = víc možných formulací,
-// aby Evelyn nepůsobila jako robot opakující stále stejnou hlášku.
 const FRAZE = {
   vklad: [
     'zaznamenávám nový přírůstek do registru.',
@@ -138,12 +149,16 @@ const FRAZE = {
     'do evidence právě přibývá tato hromadná dávka záznamů.',
     'zpracovala jsem pro vás hromadný zápis do skladu.',
   ],
+  undo: [
+    'na vaši žádost jsem poslední zápis vzala zpět a smazala z knihy.',
+    'poslední zápis byl na vaše přání zrušen a odstraněn z registru.',
+  ],
+  vyroba: [
+    'zaznamenávám dokončenou várku ve výrobě a odečet surovin ze skladu.',
+    'výroba proběhla — suroviny jsem odečetla a hotový produkt zapsala do skladu.',
+  ],
 };
 
-// Formálnější varianty pro nejvyšší hodnosti (accessLevel 1 = Founder/Council,
-// viz roles.js). Používají se jen ČÁSTEČNĚ (ne pokaždé), ať to nepůsobí
-// vykonstruovaně — ale jednou za čas Evelyn dá jasně najevo, že si je
-// vědoma, s kým mluví.
 const FRAZE_VYSOKA_HODNOST = {
   vklad: [
     'dovolte, abych tomuto zápisu věnovala patřičnou pečlivost.',
@@ -156,15 +171,9 @@ const FRAZE_VYSOKA_HODNOST = {
   ],
 };
 
-// Sestaví úvodní řádek (description) — pozdrav podle denní doby, oslovení
-// jménem a rotující sekretářská poznámka. `klic` volí banku frází.
-// `accessLevel` (nepovinné, 1/2/3 dle roles.js) — u úrovně 1 (Founder/Council)
-// se část času použije formálnější fráze místo běžné rotace.
 function uvod(uzivatel, klic, accessLevel) {
   const jmeno = uzivatel ? `, **${uzivatel}**` : '';
 
-  // Sezónní období má občas (ne pokaždé, ať to nezačne nudit) přednost
-  // před běžnou rotací frází.
   const sezona = sezonniObdobi();
   if (sezona && SEZONNI_FRAZE[sezona] && Math.random() < 0.3) {
     return `${pozdrav()}${jmeno}. ${nahodna(SEZONNI_FRAZE[sezona])}`;
@@ -178,12 +187,6 @@ function uvod(uzivatel, klic, accessLevel) {
   return `${pozdrav()}${jmeno}. ${fraze}`;
 }
 
-// ══════════════════════════════════════════════════════════════════════
-// NÍZKÉ ZÁSOBY — hlídání prahů + upozornění do příslušné roomky
-// ══════════════════════════════════════════════════════════════════════
-//
-// Prahy jsou výchozí odhad — klidně uprav podle reálné spotřeby organizace.
-// Číslo = pod kolika kusy JEDNÉ položky se má poslat upozornění.
 const PRAH_NIZKE_ZASOBY = {
   zbrane: 5,
   weed:   20,
@@ -195,37 +198,13 @@ const KANAL_PODLE_SEKCE = {
   zbrane: () => process.env.CHANNEL_ZBRANE,
   weed:   () => process.env.CHANNEL_WEED,
   drogy:  () => process.env.CHANNEL_DROGY,
-  chemky: () => process.env.CHANNEL_CHEMKY,
+  chemky: kanalChemky,
 };
 
-const IKONA_PODLE_SEKCE = { zbrane: '🔫', weed: '🌿', drogy: '💊', chemky: '⚗️' };
-const NAZEV_SEKCE = { zbrane: 'arzenálu', weed: 'botanického registru', drogy: 'farmaceutického registru', chemky: 'laboratorního registru' };
-
-const FRAZE_NIZKE_ZASOBY = [
-  'ráda bych upozornila, že zásoby klesly pod bezpečnou hranici.',
-  's jistými obavami hlásím pokles zásob pod doporučenou úroveň.',
-  'dovoluji si upozornit na klesající stav zásob u této položky.',
-  'prosím o pozornost — tahle položka se blíží vyprodání.',
-];
-
-// Bezpečnostní pojistka proti spamu — i kdyby detekce "přechodu přes
-// hranici" z nějakého důvodu vyhodnotila víc upozornění za sebou (např.
-// při rychlém testování mnoha akcí najednou), tenhle cooldown zaručí
-// max. jedno upozornění na stejnou položku za 30 minut.
-const POSLEDNI_UPOZORNENI = new Map(); // klíč: "sekce:polozka" → timestamp (ms)
+const POSLEDNI_UPOZORNENI = new Map();
 const COOLDOWN_MS = 30 * 60 * 1000;
 
-// Vyhodnotí, jestli akce (VKLAD/VÝBĚR o `mnozstvi` ks) právě STÁHLA položku
-// POD práh — a pokud ano, pošle upozornění. Neopakuje se při každém dalším
-// výběru, dokud se zásoba znovu nedostane nad práh a zase pod něj neklesne
-// (kontrolujeme, že PŘEDCHOZÍ stav byl ještě nad prahem).
-// `vlastniPrah` — nepovinné, umožňuje serveru dodat prah nakonfigurovaný
-// přes web (viz /api/thresholds) místo pevně daného výchozího čísla.
-// ── Prediktivní odhad — "za kolik dní dojde" ────────────────────────────
-// V paměti (ne persistentní — restart appky historii vynuluje, což je pro
-// tenhle "orientační odhad" účel v pořádku) sledujeme poslední stavy
-// každé položky za posledních 7 dní a z poklesu odhadneme tempo spotřeby.
-const HISTORIE_ZASOB = new Map(); // "sekce:polozka" → [{ t, v }, ...]
+const HISTORIE_ZASOB = new Map();
 const HISTORIE_OKNO_MS = 7 * 24 * 60 * 60 * 1000;
 
 function zaznamenejHistorii(sekce, polozka, aktualniStav) {
@@ -243,10 +222,10 @@ function odhadniDnyDoVyprodani(sekce, polozka, aktualniStav) {
 
   const nejstarsi = zaznamy[0];
   const dnyUplynulo = (Date.now() - nejstarsi.t) / 86400000;
-  if (dnyUplynulo < 0.5) return null; // příliš málo dat na rozumný odhad
+  if (dnyUplynulo < 0.5) return null;
 
   const pokles = nejstarsi.v - aktualniStav;
-  if (pokles <= 0) return null; // zásoby rostou/stagnují — nic k predikci
+  if (pokles <= 0) return null;
 
   const tempoZaDen = pokles / dnyUplynulo;
   return Math.max(1, Math.round(aktualniStav / tempoZaDen));
@@ -273,6 +252,13 @@ async function checkNizkaZasoba(sekce, polozka, typ, mnozstvi, aktualniStav, vla
 
   const odhad = odhadniDnyDoVyprodani(sekce, polozka, aktualniStav);
   const predikceText = odhad ? `\n\n📉 Při současném tempu spotřeby odhaduji vyprodání za přibližně **${odhad} ${odhad === 1 ? 'den' : odhad < 5 ? 'dny' : 'dní'}**.` : '';
+
+  const FRAZE_NIZKE_ZASOBY = [
+    'ráda bych upozornila, že zásoby klesly pod bezpečnou hranici.',
+    's jistými obavami hlásím pokles zásob pod doporučenou úroveň.',
+    'dovoluji si upozornit na klesající stav zásob u této položky.',
+    'prosím o pozornost — tahle položka se blíží vyprodání.',
+  ];
 
   await sendEmbed(channelId, {
     title: `⚠️ NÍZKÉ ZÁSOBY — ${polozka}`,
@@ -311,7 +297,7 @@ async function notifyWeed(typ, odruda, mnozstvi, vyroba, prodej, uzivatel, acces
   const color = typ === 'VKLAD' ? 0x00FF88 : 0xFF4444;
   const fields = [
     { name: 'Odrůda', value: odruda, inline: true },
-    { name: 'Množství', value: `${mnozstvi} ks`, inline: true },
+    { name: 'Množství', value: `${mnozstvi} sáčků`, inline: true },
     { name: typ === 'VKLAD' ? 'Vložil' : 'Vzal', value: uzivatel, inline: true },
     { name: '💸 Výroba stála', value: `~$${vyroba * mnozstvi}`, inline: true },
     { name: '💰 Doporučená prodejní', value: `$${prodej * mnozstvi}`, inline: true },
@@ -332,8 +318,6 @@ async function notifyDrogy(typ, droga, mnozstvi, vyroba, prodej, uzivatel, acces
     { name: 'Množství', value: `${mnozstvi} ks`, inline: true },
     { name: typ === 'VKLAD' ? 'Vložil' : 'Vzal', value: uzivatel, inline: true },
   ];
-  // Drogy v configu nemají nastavené ceny (na rozdíl od weedu) — pole
-  // přidáváme jen pokud reálně dorazila platná čísla, ať nezobrazujeme "$NaN".
   if (typeof vyroba === 'number' && !isNaN(vyroba)) fields.push({ name: '💸 Výroba', value: `~$${vyroba * mnozstvi}`, inline: true });
   if (typeof prodej === 'number' && !isNaN(prodej)) fields.push({ name: '💰 Prodej', value: `$${prodej * mnozstvi}`, inline: true });
   await sendEmbed(channelId, {
@@ -345,7 +329,7 @@ async function notifyDrogy(typ, droga, mnozstvi, vyroba, prodej, uzivatel, acces
 }
 
 async function notifyChemky(typ, chemikalie, mnozstvi, uzivatel, accessLevel) {
-  const channelId = process.env.CHANNEL_CHEMKY;
+  const channelId = kanalChemky();
   const color = typ === 'VKLAD' ? 0x00FF88 : 0xFF4444;
   const fields = [
     { name: 'Chemikálie', value: chemikalie, inline: true },
@@ -424,67 +408,24 @@ async function notifySmena(smer, castka, vysledek, uzivatel) {
   });
 }
 
+// Audit se neposílá po jednom; sbírá se do denní uzávěrky (audit-souhrn.js).
 async function notifyAudit(akce, uzivatel, discordUsername, detail) {
-  const channelId = process.env.CHANNEL_AUDIT;
-  if (!channelId) {
-    console.error('[DISCORD] CHANNEL_AUDIT není nastaven v .env!');
-    return;
-  }
-
-  // Určit typ akce a barvu
-  const detailUpper = (detail || '').toUpperCase();
-  const isVklad = detailUpper.startsWith('VKLAD') || detailUpper.startsWith('PŘÍJEM');
-  const isVyber = detailUpper.startsWith('VÝBĚR') || detailUpper.startsWith('VÝDAJ');
-  const color = isVklad ? 0x57F287 : isVyber ? 0xED4245 : 0x5865F2;
-
-  // Ikona sekce
-  const ikonySekcí = { 'Zbraně': '🔫', 'Weed': '🌿', 'Drogy': '💊', 'Účetnictví': '💰' };
-  const ikona = ikonySekcí[akce] || '📋';
-
-  // Čas v CZ formátu
-  const now = new Date();
-  const casText = now.toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-
-  // Rozebrat detail na typ a zbytek
-  const [typAkce, ...zbytek] = (detail || '').split(' — ');
-  const zbytekText = zbytek.join(' — ');
-
-  const fields = [
-    { name: '📁 Sekce', value: `${ikona} ${akce}`, inline: true },
-    { name: '⚡ Akce', value: typAkce || detail, inline: true },
-    { name: '🕐 Čas', value: casText, inline: true },
-  ];
-  if (zbytekText) fields.push({ name: '📝 Detail', value: zbytekText, inline: false });
-  fields.push({ name: '👤 Provedl', value: discordUsername ? `${uzivatel}
-(@${discordUsername})` : uzivatel, inline: true });
-
-  try {
-    await sendEmbed(channelId, {
-      title: isVklad ? `✅ VKLAD / PŘÍJEM` : isVyber ? `❌ VÝBĚR / VÝDAJ` : `📋 ZÁZNAM`,
-      color,
-      fields,
-      timestamp: new Date().toISOString(),
-    });
-    console.log(`[DISCORD] Audit odeslan: ${akce} — ${uzivatel}`);
-  } catch (err) {
-    console.error('[DISCORD] notifyAudit selhal:', err.message);
-  }
+  auditSouhrn.pridej(akce, uzivatel, detail);
 }
+auditSouhrn.spust(embed => sendEmbed(process.env.CHANNEL_AUDIT, embed));
 
-// Hromadný zápis do skladu (více položek najednou) — pošle JEDEN souhrnný
-// embed do příslušného kanálu, aby hromadná akce nezaplavila kanál
-// desítkami samostatných zpráv.
 async function notifyBulkSklad(sekce, typ, items, uzivatel) {
   const channelMap = {
     zbrane: process.env.CHANNEL_ZBRANE,
     weed:   process.env.CHANNEL_WEED,
     drogy:  process.env.CHANNEL_DROGY,
-    chemky: process.env.CHANNEL_CHEMKY,
+    chemky: kanalChemky(),
   };
   const ikonyMap = { zbrane: '🔫', weed: '🌿', drogy: '💊', chemky: '⚗️' };
   const channelId = channelMap[sekce];
   const color = typ === 'VKLAD' ? 0x00FF88 : 0xFF4444;
-  const seznam = items.map(v => `• ${v.polozka} — ${v.qty} ks`).join('\n').slice(0, 1000);
+  const jednotka = (sekce === 'weed') ? 'sáčků' : 'ks';
+  const seznam = items.map(v => `• ${v.polozka} — ${v.qty} ${jednotka}`).join('\n').slice(0, 1000);
 
   await sendEmbed(channelId, {
     title: `${ikonyMap[sekce] || '📦'} HROMADNÝ ${typ === 'VKLAD' ? 'VKLAD' : 'VÝBĚR'} (web)`,
@@ -500,8 +441,25 @@ async function notifyBulkSklad(sekce, typ, items, uzivatel) {
   });
 }
 
-// Povýšení — detekováno na základě změny Discord role (viz server.js,
-// requireDiscordMember middleware). Posílá se do kanálu povýšení.
+// Dokončená výrobní várka (odečet surovin + zápis hotového produktu) — jeden
+// souhrnný embed do kanálu chemikálií, ať to nezaplaví kanál desítkami zápisů.
+async function notifyVyroba(batches, spotrebovano, outputItem, vyrobenoQty, uzivatel, accessLevel) {
+  const channelId = kanalChemky();
+  const seznam = Object.entries(spotrebovano).map(([item, qty]) => `• ${item} — ${qty} ks`).join('\n');
+  await sendEmbed(channelId, {
+    title: `⚗️ VÝROBA DOKONČENA (web) — ${batches}× várka`,
+    color: 0xC9A84C,
+    fields: [
+      { name: 'Vyrobil', value: uzivatel, inline: true },
+      { name: 'Výstup', value: `${outputItem} — ${vyrobenoQty} ks`, inline: true },
+      { name: 'Spotřebované suroviny', value: seznam || '—', inline: false },
+    ],
+    timestamp: new Date().toISOString(),
+    author: EVELYN_AUTHOR,
+    description: uvod(uzivatel, 'vyroba', accessLevel),
+  });
+}
+
 async function notifyPovyseni(fromLabel, toLabel, uzivatel, discordUsername) {
   const channelId = process.env.CHANNEL_POVYSENI;
   if (!channelId) {
@@ -525,8 +483,6 @@ async function notifyPovyseni(fromLabel, toLabel, uzivatel, discordUsername) {
   });
 }
 
-// Vyznamenání / odznaky (achievements.js) — nová notifikace při udělení
-// odznaku (first_action, hundred_ops, first_month, veteran, logistics...).
 async function notifyVyznamenani(nazevOdznaku, popis, uzivatel, discordUsername) {
   const channelId = process.env.CHANNEL_VYZNAMENANI;
   if (!channelId) {
@@ -550,9 +506,37 @@ async function notifyVyznamenani(nazevOdznaku, popis, uzivatel, discordUsername)
   });
 }
 
-// Personální oddělení — nástup nového člena do organizace. (Odchod/suspendace
-// zatím nemají na webu žádnou akci, ze které by šly spustit — jakmile
-// taková funkce vznikne, stačí sem přidat obdobné volání.)
+// Ruční udělení vyznamenání Founder/Council přes web (/vyznamenani → "Udělit
+// vyznamenání"). Dřív se na tuhle funkci odkazoval achievements.js, ale
+// vůbec neexistovala — volání spadlo na TypeError ještě před odpovědí
+// klientovi, takže odznak se sice v DB tiše uložil, ale web nikdy nedostal
+// potvrzení a sem do Discordu se nic neposlalo. Vizuálně odlišeno od
+// automatického udělení (jiný nadpis/barva + pole "Udělil"), ať je na první
+// pohled poznat, že šlo o vědomé rozhodnutí vedení, ne o systémový zápis.
+async function notifyVyznamenaniRucne(nazevOdznaku, popis, uzivatel, discordUsername, udelil) {
+  const channelId = process.env.CHANNEL_VYZNAMENANI;
+  if (!channelId) {
+    console.error('[DISCORD] CHANNEL_VYZNAMENANI není nastaven v .env, ruční odznak se nezapsal do Discordu.');
+    return;
+  }
+  const fields = [
+    { name: '👤 Jméno', value: uzivatel || '—', inline: true },
+    { name: '🏅 Odznak', value: nazevOdznaku, inline: true },
+    { name: '✋ Udělil', value: udelil || '—', inline: true },
+  ];
+  if (discordUsername) fields.push({ name: '🔗 Discord', value: `@${discordUsername}`, inline: true });
+  if (popis) fields.push({ name: '📝 Popis', value: popis, inline: false });
+
+  await sendEmbed(channelId, {
+    title: '🏅 RUČNÍ UDĚLENÍ VYZNAMENÁNÍ (vedení)',
+    color: 0xB3172F,
+    fields,
+    timestamp: new Date().toISOString(),
+    author: EVELYN_AUTHOR,
+    description: `${pozdrav()}. Vedení organizace se rozhodlo vědomě udělit toto vyznamenání — nejde o automatický zápis.`,
+  });
+}
+
 async function notifyPersonalni(typ, jmeno, detail) {
   const channelId = process.env.CHANNEL_PERSONALNI;
   if (!channelId) {
@@ -577,9 +561,6 @@ async function notifyPersonalni(typ, jmeno, detail) {
   });
 }
 
-// ── Onboarding DM ────────────────────────────────────────────────────────
-// Krátká uvítací sekvence do soukromé zprávy novému členovi po registraci.
-// Použití: await sendOnboardingDM(discordId, icName)
 async function sendOnboardingDM(discordId, icName) {
   if (!discordId || !BOT_TOKEN()) return;
   try {
@@ -591,8 +572,8 @@ async function sendOnboardingDM(discordId, icName) {
     const channelId = dmChannel.data.id;
 
     const zpravy = [
-      `Vítejte v Caledonie${icName ? `, ${icName}` : ''}! Jsem Evelyn Ashcroft a starám se o administrativní chod organizace — ceník, sklad, garáž a spoustu dalšího najdete na webovém rozhraní.`,
-      `Pár tipů na začátek: aktuální ceník najdete v sekci **Ceník** na webu (i jako \`/cenik\` zde na Discordu). Zápisy do skladu (zbraně, weed, drogy, chemikálie) se dělají výhradně přes web — Discord slouží jako živá kronika toho, co se v organizaci děje.`,
+      `Vítejte v Obsidianu${icName ? `, ${icName}` : ''}! Jsem Evelyn Ashcroft a starám se o administrativní chod organizace — ceník, sklad, garáž a spoustu dalšího najdete na webovém rozhraní.`,
+      `Pár tipů na začátek: aktuální ceník najdete v sekci **Ceník** na aplikaci. Zápisy do skladu (zbraně, weed, drogy, chemikálie) se dělají výhradně přes interní aplikaci Obsidian — tento kanál slouží jako živá kronika toho, co se v organizaci děje.`,
       `Pokud si nebudete s něčím jistí, obraťte se na Senior Membera nebo výše — a přeji vám v organizaci mnoho úspěchů.`,
     ];
 
@@ -602,7 +583,7 @@ async function sendOnboardingDM(discordId, icName) {
         { content: text },
         { headers: { Authorization: `Bot ${BOT_TOKEN()}`, 'Content-Type': 'application/json' } }
       );
-      await new Promise(r => setTimeout(r, 1200)); // krátká pauza mezi zprávami, ať to nepůsobí jako spam
+      await new Promise(r => setTimeout(r, 1200));
     }
   } catch (err) {
     console.error('[DISCORD] Onboarding DM selhalo (uživatel může mít vypnuté DM):', err.response?.data || err.message);
@@ -627,8 +608,6 @@ async function sendAnnouncement(title, content, uzivatel) {
   });
 }
 
-// Nová registrace člena — krátký zápis do interního kanálu, ať vedení vidí
-// přírůstky bez nutnosti procházet Discord OAuth log.
 async function notifyRegistrace(icName, discordUsername, discordId) {
   const channelId = process.env.CHANNEL_REGISTRACE || process.env.CHANNEL_AUDIT;
   if (!channelId) return;
@@ -646,8 +625,6 @@ async function notifyRegistrace(icName, discordUsername, discordId) {
   });
 }
 
-// Automatický týdenní souhrn Blackbooku — pravidelný přehled financí a
-// aktivity organizace, ať to vedení nemusí samo chodit dohledávat na web.
 async function notifyTydenniSouhrn({ income, expense, net, ops, inactiveCount, totalMembers }) {
   const channelId = process.env.CHANNEL_BLACKBOOK || process.env.CHANNEL_AUDIT;
   if (!channelId) return;
@@ -667,8 +644,10 @@ async function notifyTydenniSouhrn({ income, expense, net, ops, inactiveCount, t
   });
 }
 
-async function getAnnouncementMessages(limit = 20) {
-  const channelId = process.env.CHANNEL_OZNAMENI;
+// Obecný pomocník pro načtení posledních zpráv z libovolného kanálu — sdílí
+// ho Nástěnka (getAnnouncementMessages), Darkchat i Vysílačka, ať se stejná
+// REST logika nepíše na třech místech zvlášť.
+async function getChannelMessages(channelId, limit = 20) {
   if (!channelId || !BOT_TOKEN()) return [];
   try {
     const res = await axios.get(
@@ -677,9 +656,222 @@ async function getAnnouncementMessages(limit = 20) {
     );
     return res.data || [];
   } catch (err) {
-    console.error('[DISCORD] Chyba načtení zpráv:', err.response?.data || err.message);
+    console.error('[DISCORD] Chyba načtení zpráv kanálu:', err.response?.data || err.message);
     return [];
   }
+}
+
+async function getAnnouncementMessages(limit = 20) {
+  return getChannelMessages(process.env.CHANNEL_OZNAMENI, limit);
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// DARKCHAT — živý obousměrný chat web ↔ Discord
+// ══════════════════════════════════════════════════════════════════════
+// Zbytek souboru je čistě REST (axios) — pro ODESÍLÁNÍ zpráv to stačí, ale
+// pro PŘÍJEM zpráv v reálném čase (bez toho, aby web musel Discord pořád
+// dokola dotazovat) je potřeba trvalé Gateway (WebSocket) spojení, což REST
+// neumí. Proto se tu navíc zapojuje oficiální balíček "discord.js" (NPM
+// knihovna — jmenovcem tohoto souboru, ale je to jiná věc; tenhle soubor
+// zůstává pod svým názvem beze změny). Vyžaduje:
+//   1) `npm install discord.js` (přidá se do package.json)
+//   2) V Discord Developer Portal → aplikace bota → Bot → zapnout
+//      "MESSAGE CONTENT INTENT" (bez toho bot dostane zprávu, ale s prázdným
+//      obsahem — nejde přečíst, co bylo napsáno).
+// Pokud balíček není nainstalovaný, server kvůli tomu nespadne — jen se
+// nerozjede živé naslouchání a v logu se ukáže jasná hláška; REST notifikace
+// (embed zprávy, DM, Nástěnka…) v celém zbytku souboru fungují beze změny.
+let GatewaySDK = null;
+try {
+  GatewaySDK = require('discord.js');
+} catch (e) {
+  console.error('[DISCORD GATEWAY] Balíček "discord.js" není nainstalovaný (npm install discord.js) — Darkchat naslouchání poběží jen v REST režimu (bez okamžitého doručení zpráv z Discordu na web).');
+}
+
+const DARKCHAT_LISTENERS = [];
+// server.js si sem zaregistruje callback, který novou zprávu z Discordu
+// pošle přes SSE na web (broadcastSSE('darkchatMessage', ...)). Řešeno přes
+// registraci callbacku (ne přímým require('./server')), ať nevznikne
+// kruhová závislost mezi server.js a discord.js.
+function onDarkchatMessage(fn) { if (typeof fn === 'function') DARKCHAT_LISTENERS.push(fn); }
+
+let gatewayClient = null;
+function startDarkchatGateway() {
+  if (!GatewaySDK || !BOT_TOKEN()) return;
+  if (gatewayClient) return; // už běží, nezakládat druhé spojení
+  const channelId = process.env.CHANNEL_DARKCHAT;
+  if (!channelId) {
+    console.error('[DISCORD GATEWAY] CHANNEL_DARKCHAT není nastaven v .env — Darkchat naslouchání se nespouští.');
+    return;
+  }
+  try {
+    const { Client, GatewayIntentBits, Partials } = GatewaySDK;
+    gatewayClient = new Client({
+      intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
+      partials: [Partials.Channel],
+    });
+    gatewayClient.once('ready', () => {
+      console.log(`[DISCORD GATEWAY] Přihlášen jako ${gatewayClient.user.tag} — Darkchat naslouchá živě.`);
+    });
+    gatewayClient.on('messageCreate', (message) => {
+      try {
+        if (message.channelId !== channelId) return;
+        if (message.author?.bot) return; // ignoruj zprávy od bota (i vlastní echo z webu)
+        const payload = {
+          id: message.id,
+          author: message.member?.displayName || message.author?.username || 'Discord',
+          discordId: message.author?.id || null,
+          content: message.content || '',
+          timestamp: message.createdAt ? message.createdAt.toISOString() : new Date().toISOString(),
+        };
+        DARKCHAT_LISTENERS.forEach(fn => { try { fn(payload); } catch (e) { console.error('[DARKCHAT LISTENER]', e.message); } });
+      } catch (e) {
+        console.error('[DISCORD GATEWAY] Chyba zpracování příchozí zprávy:', e.message);
+      }
+    });
+    gatewayClient.on('error', (e) => console.error('[DISCORD GATEWAY] Chyba spojení:', e.message));
+    gatewayClient.login(BOT_TOKEN()).catch(e => console.error('[DISCORD GATEWAY] Přihlášení selhalo:', e.message));
+  } catch (e) {
+    console.error('[DISCORD GATEWAY] Inicializace selhala:', e.message);
+  }
+}
+
+// Odeslání zprávy z webu do Discord Darkchatu. Posílá se jako obyčejná
+// zpráva bota s jménem odesílatele na začátku (ne přes webhook — to by
+// vyžadovalo zvlášť založit a uložit webhook URL pro tenhle kanál, což teď
+// není k dispozici). Vlastní odeslaná zpráva se na web přidá OKAMŽITĚ přímo
+// v server.js (broadcastSSE hned po úspěšném POSTu) — gateway listener výše
+// ji stejně ignoruje, protože jde o zprávu od bota.
+async function sendDarkchatMessage(content, uzivatel) {
+  const channelId = process.env.CHANNEL_DARKCHAT;
+  if (!channelId || !BOT_TOKEN()) return false;
+  try {
+    await axios.post(
+      `https://discord.com/api/v10/channels/${channelId}/messages`,
+      { content: `**${uzivatel || 'Web'}** (web): ${content}` },
+      { headers: { Authorization: `Bot ${BOT_TOKEN()}`, 'Content-Type': 'application/json' } }
+    );
+    return true;
+  } catch (err) {
+    console.error('[DISCORD] Odeslání do Darkchatu selhalo:', err.response?.data || err.message);
+    return false;
+  }
+}
+
+async function getDarkchatMessages(limit = 40) {
+  return getChannelMessages(process.env.CHANNEL_DARKCHAT, limit);
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// VYSÍLAČKA — jen čtení existujícího kanálu, který si bot sám generuje
+// ══════════════════════════════════════════════════════════════════════
+async function getVysilackaMessages(limit = 10) {
+  return getChannelMessages(process.env.CHANNEL_VYSILACKA, limit);
+}
+
+// Spustí se hned při načtení modulu (stejný vzor jako sheets.js#startPrewarm) —
+// pokud balíček/token/kanál chybí, funkce se tiše (s logem) nespustí a zbytek
+// appky běží dál beze změny.
+startDarkchatGateway();
+
+async function notifyGalerie(imageUrl, caption, uzivatel) {
+  const channelId = process.env.CHANNEL_FOTOALBUM || '1521532400113553488';
+  if (!channelId) return;
+  const embed = {
+    title: '📸 NOVÁ FOTOGRAFIE V GALERII',
+    color: 0xC9A84C,
+    author: EVELYN_AUTHOR,
+    description: `${pozdrav()}, do galerie organizace přibyla nová fotografie.`,
+    fields: [
+      { name: '👤 Přidal', value: uzivatel || '—', inline: true },
+    ],
+    timestamp: new Date().toISOString(),
+  };
+  if (caption) embed.fields.push({ name: '📝 Popisek', value: caption, inline: false });
+  if (imageUrl) embed.image = { url: imageUrl };
+  await sendEmbed(channelId, embed);
+}
+
+async function notifyBazarNove(item, imageUrl) {
+  const channelId = process.env.CHANNEL_BAZAR || '1524010210853916787';
+  if (!channelId) return;
+  const embed = {
+    title: '🛍️ NOVÁ NABÍDKA V BAZARU',
+    color: 0xC9A84C,
+    author: EVELYN_AUTHOR,
+    description: `${pozdrav()}, do bazaru organizace přibyla nová položka k prodeji.`,
+    fields: [
+      { name: 'Položka', value: item.nazev || '—', inline: true },
+      { name: 'Cena', value: item.cena != null ? `$${Number(item.cena).toLocaleString('cs-CZ')}` : '—', inline: true },
+      { name: 'Nabízí', value: item.prodavajici || '—', inline: true },
+    ],
+    timestamp: new Date().toISOString(),
+  };
+  if (item.popis) embed.fields.push({ name: 'Popis', value: item.popis, inline: false });
+  if (imageUrl) embed.image = { url: imageUrl };
+  await sendEmbed(channelId, embed);
+}
+
+async function notifyBazarProdano(item, kupec) {
+  const channelId = process.env.CHANNEL_BAZAR || '1524010210853916787';
+  if (!channelId) return;
+  await sendEmbed(channelId, {
+    title: '✅ PRODÁNO — bazar',
+    color: 0x57F287,
+    author: EVELYN_AUTHOR,
+    description: `${pozdrav()}, obchod byl oboustranně potvrzen a je uzavřen.`,
+    fields: [
+      { name: 'Položka', value: item.nazev || '—', inline: true },
+      { name: 'Cena', value: item.dohodnutaCena != null ? `$${Number(item.dohodnutaCena).toLocaleString('cs-CZ')}` : '—', inline: true },
+      { name: 'Prodal', value: item.prodavajici || '—', inline: true },
+      { name: 'Koupil', value: kupec || '—', inline: true },
+    ],
+    timestamp: new Date().toISOString(),
+  });
+}
+
+async function notifyBazarZajem(item, zajemce, nabidka, sellerDiscordId) {
+  if (!sellerDiscordId) return false;
+  const castka = nabidka != null ? `$${Number(nabidka).toLocaleString('cs-CZ')}` : '—';
+  return dmUser(
+    sellerDiscordId,
+    `📬 O tvoji bazarovou nabídku **${item.nazev}** projevil/a zájem **${zajemce}** s nabídkou ${castka}. Podívej se do Bazaru na webu a vyber, komu prodáš.`
+  );
+}
+
+// ── RESERVE FUND — týdenní povinný odvod (splatnost neděle) ────────────────
+// Peníze z Reserve Fondu se od teď zapisují do SAMOSTATNÉHO účetního listu
+// 'Reserve Fond' (viz server.js), takže tahle notifikace je čistě informační
+// oznámení do Discordu — nezakládá se na tom výpočet hlavní pokladny.
+async function notifyReserveFundDluznici(weekKey, jmena) {
+  const channelId = process.env.CHANNEL_UCETNICTVI || process.env.CHANNEL_AUDIT;
+  if (!channelId || !jmena || !jmena.length) return;
+  await sendEmbed(channelId, {
+    title: '⚠️ RESERVE FUND — NEZAPLACENO',
+    color: 0xE8A33D,
+    author: EVELYN_AUTHOR,
+    description: `${pozdrav()}, po víkendu jsem zkontrolovala Reserve Fund za týden do ${weekKey} a níže uvedení členové jej dosud nezaplatili ani nepodepsali.`,
+    fields: [
+      { name: '👤 Dlužníci', value: jmena.join('\n').slice(0, 1000) || '—' },
+      { name: '💰 Povinná částka', value: 'dle aktuálního nastavení organizace', inline: true },
+    ],
+    timestamp: new Date().toISOString(),
+  });
+}
+
+async function notifyReserveFundZaplaceno(weekKey, uzivatel, discordUsername) {
+  const channelId = process.env.CHANNEL_UCETNICTVI;
+  if (!channelId) return;
+  await sendEmbed(channelId, {
+    title: '🔏 RESERVE FUND PODEPSÁN',
+    color: 0x57F287,
+    author: EVELYN_AUTHOR,
+    description: `${pozdrav()}, ${uzivatel} právě uhradil/a a podepsal/a Reserve Fund za týden do ${weekKey}. Částka byla připsána na samostatný účet Reserve Fondu.`,
+    fields: [
+      { name: '👤 Člen', value: discordUsername ? `${uzivatel} (@${discordUsername})` : uzivatel, inline: true },
+    ],
+    timestamp: new Date().toISOString(),
+  });
 }
 
 async function isUserOnServer(discordId) {
@@ -695,8 +887,6 @@ async function isUserOnServer(discordId) {
   }
 }
 
-// Vrátí pole role ID (string[]) daného člena na serveru, nebo null pokud není na serveru / nastala chyba.
-// Používá se pro určení úrovně přístupu ve webu (viz roles.js).
 async function getMemberRoles(discordId) {
   const guildId = process.env.GUILD_ID;
   try {
@@ -710,4 +900,12 @@ async function getMemberRoles(discordId) {
   }
 }
 
-module.exports = { notifyZbrane, notifyWeed, notifyDrogy, notifyChemky, notifyGarage, notifyUcet, notifySmena, notifyBulkSklad, notifyPovyseni, notifyVyznamenani, notifyPersonalni, notifyRegistrace, notifyTydenniSouhrn, notifyAudit, checkNizkaZasoba, sendOnboardingDM, sendAnnouncement, getAnnouncementMessages, isUserOnServer, getMemberRoles };
+module.exports = {
+  notifyZbrane, notifyWeed, notifyDrogy, notifyChemky, notifyGarage, notifyUcet, notifySmena,
+  notifyBulkSklad, notifyVyroba, notifyPovyseni, notifyVyznamenani, notifyVyznamenaniRucne, notifyPersonalni, notifyRegistrace,
+  notifyTydenniSouhrn, notifyAudit, checkNizkaZasoba, sendOnboardingDM, sendAnnouncement,
+  getAnnouncementMessages, isUserOnServer, getMemberRoles, notifyGalerie, notifyBazarNove,
+  notifyBazarProdano, notifyBazarZajem, dmUser, sendPasswordResetDM,
+  notifyReserveFundDluznici, notifyReserveFundZaplaceno,
+  onDarkchatMessage, sendDarkchatMessage, getDarkchatMessages, getVysilackaMessages,
+};
