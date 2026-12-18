@@ -21,6 +21,23 @@ async function sendKarta(channelId, embed, kategorie) {
   await sendPng(channelId, await require('./karta').vykresli(embed, kategorie), embed.title);
 }
 
+// Všechny obrázky v jedné zprávě jako embedy pod sebou (nejvýš 10 na zprávu).
+async function sendPngs(channelId, pngy, popis) {
+  for (let i = 0; i < pngy.length; i += 10) {
+    const dil = pngy.slice(i, i + 10);
+    const form = new FormData();
+    form.append('payload_json', JSON.stringify({
+      embeds: dil.map((_, k) => ({ color: 0xB8915A, image: { url: `attachment://audit-${i + k}.png` } })),
+      attachments: dil.map((_, k) => ({ id: k, filename: `audit-${i + k}.png`, description: popis })),
+    }));
+    dil.forEach((png, k) => form.append(`files[${k}]`, new Blob([png], { type: 'image/png' }), `audit-${i + k}.png`));
+    const res = await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
+      method: 'POST', headers: { Authorization: `Bot ${BOT_TOKEN()}` }, body: form,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${await res.text()}`);
+  }
+}
+
 async function sendPng(channelId, png, popis) {
   const form = new FormData();
   form.append('payload_json', JSON.stringify({ attachments: [{ id: 0, filename: 'zapis.png', description: popis }] }));
@@ -454,7 +471,7 @@ auditSouhrn.spust(async ({ embed, tabulka }) => {
   if (!kanal || !BOT_TOKEN()) return false;
   try {
     const stranky = await require('./karta').vykresliStranky(tabulka);
-    for (const png of stranky) await sendPng(kanal, png, tabulka.title);
+    await sendPngs(kanal, stranky, tabulka.title);
     return true;
   } catch (err) {
     console.error('[AUDIT] Karta selhala, posílám obyčejnou zprávu:', err.message);
