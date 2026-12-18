@@ -66,12 +66,30 @@ function sestav(polozky) {
   fields.push({ name: 'Kdo zapisoval', value: zkrat(Object.entries(lide).sort((a, b) => b[1] - a[1]).map(([j, n]) => `${j}  (${n}×)`), 600) });
 
   const datum = new Date().toLocaleDateString('cs-CZ', { timeZone: 'Europe/Prague' });
-  return {
+  const bez = (t) => t.replace(/\*\*/g, '');
+  const tabulka = {
+    title: `Denní uzávěrka  ·  ${datum}`,
+    popis: `Uzavřený spis za uplynulých 24 hodin. Celkem zápisů: ${polozky.length}.`,
+    kategorie: 'prehled-skladu',
+    sekce: [
+      ...Object.entries(sekce).map(([nazev, s]) => ({
+        nazev,
+        radky: [
+          ...Object.entries(s.zbozi).map(([n, z]) => [n, [z.plus ? `+${z.plus}` : '', z.minus ? `−${z.minus}` : ''].filter(Boolean).join(' / ')]),
+          ...Object.entries(s.penize).flatMap(([m, v]) => [[`Příjem ${m}`, `${m}${cislo(v.plus)}`], [`Výdaj ${m}`, `${m}${cislo(v.minus)}`]]),
+          ...s.ostatni.map(o => [bez(o), '']),
+        ],
+      })),
+      { nazev: 'Kdo zapisoval', radky: Object.entries(lide).sort((a, b) => b[1] - a[1]).map(([j, n]) => [j, `${n}×`]) },
+    ],
+  };
+  const embed = {
     title: `Denní uzávěrka  ·  ${datum}`,
     description: `Dobrý večer. Předkládám uzavřený spis za uplynulých 24 hodin, celkem zápisů: **${polozky.length}**.`,
     fields,
     timestamp: new Date().toISOString(),
   };
+  return { embed, tabulka };
 }
 
 let bezi = false;

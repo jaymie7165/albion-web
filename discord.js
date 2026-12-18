@@ -18,9 +18,12 @@ function kategorieKarty(channelId) {
 }
 
 async function sendKarta(channelId, embed, kategorie) {
-  const png = await require('./karta').vykresli(embed, kategorie);
+  await sendPng(channelId, await require('./karta').vykresli(embed, kategorie), embed.title);
+}
+
+async function sendPng(channelId, png, popis) {
   const form = new FormData();
-  form.append('payload_json', JSON.stringify({ attachments: [{ id: 0, filename: 'zapis.png', description: embed.title }] }));
+  form.append('payload_json', JSON.stringify({ attachments: [{ id: 0, filename: 'zapis.png', description: popis }] }));
   form.append('files[0]', new Blob([png], { type: 'image/png' }), 'zapis.png');
   const res = await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
     method: 'POST', headers: { Authorization: `Bot ${BOT_TOKEN()}` }, body: form,
@@ -445,7 +448,18 @@ async function notifySmena(smer, castka, vysledek, uzivatel) {
 async function notifyAudit(akce, uzivatel, discordUsername, detail) {
   auditSouhrn.pridej(akce, uzivatel, detail);
 }
-auditSouhrn.spust(embed => sendEmbed(process.env.CHANNEL_AUDIT, embed));
+// Denní audit: jedna dlouhá karta; při potížích s vykreslením obyčejná zpráva.
+auditSouhrn.spust(async ({ embed, tabulka }) => {
+  const kanal = process.env.CHANNEL_AUDIT;
+  if (!kanal || !BOT_TOKEN()) return false;
+  try {
+    await sendPng(kanal, await require('./karta').vykresliTabulku(tabulka), tabulka.title);
+    return true;
+  } catch (err) {
+    console.error('[AUDIT] Karta selhala, posílám obyčejnou zprávu:', err.message);
+    return sendEmbed(kanal, embed);
+  }
+});
 
 async function notifyBulkSklad(sekce, typ, items, uzivatel) {
   const channelMap = {

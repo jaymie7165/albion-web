@@ -3262,6 +3262,9 @@ app.get('/api/garage', requireAuth, (req, res) => {
   res.json({ ok: true, cars });
 });
 
+// Karty pro bota (inventura, přehled skladu)
+require('./karta-api')(app);
+
 app.get('/api/bot/cenik', (req, res) => {
   const key = req.headers['x-bot-key'];
   if (!key || key !== process.env.BOT_API_KEY) {
