@@ -1,5 +1,5 @@
-// POST /api/bot/karta — bot pošle tabulku, web vrátí PNG kartu.
-const { vykresliTabulku } = require('./karta');
+// POST /api/bot/karta — bot pošle tabulku, web vrátí obrázky (base64), každý pro jednu zprávu.
+const { vykresliStranky } = require('./karta');
 
 module.exports = function (app) {
   app.post('/api/bot/karta', require('express').json({ limit: '1mb' }), async (req, res) => {
@@ -8,8 +8,8 @@ module.exports = function (app) {
     try {
       const t = req.body || {};
       if (!t.title || !Array.isArray(t.sekce)) return res.status(400).json({ ok: false, error: 'Chybí title nebo sekce' });
-      const png = await vykresliTabulku(t);
-      res.set('Content-Type', 'image/png').send(png);
+      const stranky = await vykresliStranky(t);
+      res.json({ ok: true, images: stranky.map(b => b.toString('base64')) });
     } catch (e) {
       console.error('[KARTA API]', e.message);
       res.status(500).json({ ok: false, error: e.message });

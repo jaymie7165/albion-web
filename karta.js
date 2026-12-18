@@ -218,20 +218,24 @@ const cislo = (v) => parseFloat(String(v).replace(/[^\d.,-]/g, '').replace(',', 
 
 // t = { author, title, popis, sekce: [{ nazev, radky: [[popisek, hodnota]], poznamka }], footer }
 async function vykresliTabulku(t) {
-  const IW = W - 2 * P, R = 48, BH = 176, SH = 70;
+  const IW = W - 2 * P, R = 52, BH = 130, SH = 64;
   const m = createCanvas(W, 10).getContext('2d');
   const font = (v, styl = '') => `${styl} ${v}px Garamond`.trim();
   const bloky = [];
-  let y = 78;
+  const maHlavicku = !t.bezHlavicky;
+  let y = 52, linka = 0;
+  if (maHlavicku) {
+  y = 78;
   bloky.push({ typ: 'text', text: cisti(t.author || 'OBSIDIAN · Rodinná kancelář').toUpperCase(), x: P, y, v: 19, barva: TLUMENA, mezery: 4 });
   y = 128;
   m.font = font(36, 'bold');
   for (const r of zalom(m, t.title, 740)) { bloky.push({ typ: 'text', text: r, x: P, y, v: 36, barva: 'zlato', styl: 'bold', mezery: 2 }); y += 44; }
-  const linka = y - 12;
+  linka = y - 12;
   y += 22;
   m.font = font(25, 'italic');
   if (t.popis) for (const r of zalom(m, t.popis, 700).slice(0, 5)) { bloky.push({ typ: 'text', text: r, x: P, y, v: 25, barva: TEXT, styl: 'italic' }); y += 33; }
   y += 34;
+  }
 
   const sekce = [];
   for (const s of (t.sekce || []).slice(0, 14)) {
@@ -240,8 +244,8 @@ async function vykresliTabulku(t) {
     let radky = (s.radky || []).slice(0, 300);
     if (radky.length > 40) radky = [...radky.slice(0, 39), [`… a dalších ${radky.length - 39}`, '']];
     const cisla = radky.map(([, h]) => cislo(h));
-    const maxi = Math.max(...cisla.filter(n => !isNaN(n) && n > 0), 0);
-    const soucetKs = radky.length > 1 && radky.every(([, h]) => /ks\s*$/.test(String(h))) ? cisla.reduce((a, b) => a + (isNaN(b) ? 0 : b), 0) : null;
+    const maxi = s.maxi || Math.max(...cisla.filter(n => !isNaN(n) && n > 0), 0);
+    const soucetKs = ('soucetKs' in s) ? s.soucetKs : (radky.length > 1 && radky.every(([, h]) => /ks\s*$/.test(String(h))) ? cisla.reduce((a, b) => a + (isNaN(b) ? 0 : b), 0) : null);
     const sec = { nazev: cisti(s.nazev), obraz, y, radky, cisla, maxi, soucetKs, poznamka: s.poznamka };
     y += (obraz ? BH : SH) + 10 + radky.length * R + 8;
     if (soucetKs !== null) y += 50;
@@ -249,7 +253,7 @@ async function vykresliTabulku(t) {
     y += 44;
     sekce.push(sec);
   }
-  const H = Math.max(y + 70, 460);
+  const H = Math.max(y + (t.bezPaticky ? 12 : 70), t.sekce && t.sekce.length ? 0 : 200);
 
   const c = createCanvas(W, H);
   const ctx = c.getContext('2d');
@@ -265,11 +269,13 @@ async function vykresliTabulku(t) {
   ctx.lineWidth = 1; ctx.strokeRect(27, 27, W - 54, H - 54);
   ctx.fillStyle = zlato(ctx, 0, 0, W, H);
   for (const x of [27, W - 27]) for (const yy of [27, H - 27]) kosoctverec(ctx, x, yy, 11);
-  g = ctx.createLinearGradient(P, 0, P + 520, 0);
-  g.addColorStop(0, '#E2C47F'); g.addColorStop(1, 'rgba(201,164,92,0)');
-  ctx.fillStyle = g; ctx.fillRect(P + 16, linka, 520, 2);
-  ctx.fillStyle = '#E2C47F'; kosoctverec(ctx, P + 6, linka + 1, 6);
-  const pecet = await obrazek('obsidian-seal.png');
+  if (maHlavicku) {
+    g = ctx.createLinearGradient(P, 0, P + 520, 0);
+    g.addColorStop(0, '#E2C47F'); g.addColorStop(1, 'rgba(201,164,92,0)');
+    ctx.fillStyle = g; ctx.fillRect(P + 16, linka, 520, 2);
+    ctx.fillStyle = '#E2C47F'; kosoctverec(ctx, P + 6, linka + 1, 6);
+  }
+  const pecet = maHlavicku ? await obrazek('obsidian-seal.png') : null;
   if (pecet) {
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.8)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 8;
@@ -308,8 +314,8 @@ async function vykresliTabulku(t) {
     ctx.strokeStyle = zlato(ctx, P, s.y, P + IW, s.y + vyska);
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.roundRect(P, s.y, IW, vyska, 6); ctx.stroke();
-    text(s.nazev.toUpperCase(), P + 28, s.y + vyska - (s.obraz ? 30 : 26), 38, 'zlato', 'bold', 4);
-    if (s.radky.length) text(`${s.radky.length} ${s.radky.length === 1 ? 'položka' : s.radky.length < 5 ? 'položky' : 'položek'}`, P + IW - 26, s.y + vyska - (s.obraz ? 32 : 26), 22, '#D8CFB5', 'italic', 0, 'right');
+    text(s.nazev.toUpperCase(), P + 28, s.y + vyska - (s.obraz ? 26 : 20), 42, 'zlato', 'bold', 4);
+    if (s.radky.length) text(`${s.radky.length} ${s.radky.length === 1 ? 'položka' : s.radky.length < 5 ? 'položky' : 'položek'}`, P + IW - 26, s.y + vyska - (s.obraz ? 28 : 22), 25, '#D8CFB5', 'italic', 0, 'right');
 
     // záznamy: pruhované řádky s ukazatelem podle množství
     let yy = s.y + vyska + 10;
@@ -323,31 +329,55 @@ async function vykresliTabulku(t) {
         ctx.fillRect(P, yy, 4, R);
       }
       const v = cisti(hodnota);
-      ctx.font = font(29, 'bold');
+      ctx.font = font(35, 'bold');
       const sv = ctx.measureText(v).width;
-      ctx.font = font(29);
+      ctx.font = font(35);
       let lab = cisti(popisek);
       while (ctx.measureText(lab).width > IW - sv - 60 && lab.length > 3) lab = lab.slice(0, -2).trimEnd() + '…';
-      text(lab, P + 20, yy + 33, 29, TEXT);
-      if (v) text(v, P + IW - 20, yy + 33, 29, v.startsWith('−') ? '#E39A91' : v.startsWith('+') ? '#C5D79A' : '#F4EBD3', 'bold', 0, 'right');
+      text(lab, P + 20, yy + 37, 35, TEXT);
+      if (v) text(v, P + IW - 20, yy + 37, 35, v.startsWith('−') ? '#E39A91' : v.startsWith('+') ? '#C5D79A' : '#F4EBD3', 'bold', 0, 'right');
       ctx.fillStyle = 'rgba(201,164,92,0.14)'; ctx.fillRect(P, yy + R - 1, IW, 1);
       yy += R;
     });
     yy += 8;
     if (s.soucetKs !== null) {
       ctx.fillStyle = 'rgba(201,164,92,0.35)'; ctx.fillRect(P, yy, IW, 1);
-      text('CELKEM', P + 20, yy + 36, 20, '#C9A45C', '', 4);
-      text(`${s.soucetKs.toLocaleString('cs-CZ')} ks`, P + IW - 20, yy + 37, 30, 'zlato', 'bold', 0, 'right');
+      text('CELKEM', P + 20, yy + 36, 23, '#C9A45C', '', 4);
+      text(`${s.soucetKs.toLocaleString('cs-CZ')} ks`, P + IW - 20, yy + 38, 36, 'zlato', 'bold', 0, 'right');
       yy += 50;
     }
-    if (s.poznamka) { text(cisti(s.poznamka), P + 20, yy + 28, 23, '#E39A91', 'italic'); }
+    if (s.poznamka) { text(cisti(s.poznamka), P + 20, yy + 28, 26, '#E39A91', 'italic'); }
   }
 
+  if (!t.bezPaticky) {
   ctx.font = font(18, 'italic');
   ctx.fillStyle = TLUMENA;
   const cas = new Date().toLocaleString('cs-CZ', { timeZone: 'Europe/Prague' });
   ctx.fillText(`${cisti(t.footer) || `Spis č. ${cisloSpisu()}  ·  Důvěrné  ·  Zapsala E. Ashcroft`}  ·  ${cas}`, P, H - 50);
+  }
   return c.toBuffer('image/png');
 }
 
-module.exports = { vykresli, vykresliTabulku };
+// Více širokých obrázků místo jednoho vysokého: Discord vysoké obrázky v chatu zmenšuje.
+async function vykresliStranky(t) {
+  const MAX = 7;
+  const casti = [];
+  for (const s of t.sekce || []) {
+    const radky = s.radky || [];
+    const cisla = radky.map(([, h]) => cislo(h));
+    const maxi = Math.max(...cisla.filter(n => !isNaN(n) && n > 0), 0);
+    const celkem = radky.length > 1 && radky.every(([, h]) => /ks\s*$/.test(String(h))) ? cisla.reduce((a, b) => a + (isNaN(b) ? 0 : b), 0) : null;
+    if (radky.length <= MAX) { casti.push({ ...s, maxi, soucetKs: celkem }); continue; }
+    for (let i = 0; i < radky.length; i += MAX) {
+      const posledni = i + MAX >= radky.length;
+      casti.push({ nazev: i ? `${s.nazev} (pokračování)` : s.nazev, radky: radky.slice(i, i + MAX), maxi, poznamka: posledni ? s.poznamka : null, soucetKs: posledni ? celkem : null });
+    }
+  }
+  const out = [await vykresliTabulku({ author: t.author, title: t.title, popis: t.popis, sekce: [], bezPaticky: true })];
+  for (let i = 0; i < casti.length; i++) {
+    out.push(await vykresliTabulku({ sekce: [casti[i]], bezHlavicky: true, bezPaticky: i < casti.length - 1, footer: t.footer }));
+  }
+  return out;
+}
+
+module.exports = { vykresli, vykresliTabulku, vykresliStranky };

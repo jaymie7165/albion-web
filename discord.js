@@ -453,7 +453,8 @@ auditSouhrn.spust(async ({ embed, tabulka }) => {
   const kanal = process.env.CHANNEL_AUDIT;
   if (!kanal || !BOT_TOKEN()) return false;
   try {
-    await sendPng(kanal, await require('./karta').vykresliTabulku(tabulka), tabulka.title);
+    const stranky = await require('./karta').vykresliStranky(tabulka);
+    for (const png of stranky) await sendPng(kanal, png, tabulka.title);
     return true;
   } catch (err) {
     console.error('[AUDIT] Karta selhala, posílám obyčejnou zprávu:', err.message);
