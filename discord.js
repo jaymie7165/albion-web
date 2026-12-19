@@ -422,6 +422,121 @@ async function notifyGarage(car, uzivatel, discordUsername, imageUrl) {
   await sendEmbed(channelId, embed);
 }
 
+
+// ══════════════════════════════════════════════════════════════════════
+// GARÁŽ 2.0 — příspěvek vozu s automatickou výměnou
+// ══════════════════════════════════════════════════════════════════════
+// Po každé úpravě vozu (údaje, tuning) se pošle NOVÝ příspěvek s aktuálním stavem
+// a fotkou. Až když se nový příspěvek povede, smaže se ten původní (takže v kanálu
+// nikdy nezůstane vůz úplně bez příspěvku). ID příspěvku si ukládá web u vozu
+// (car.discord = { channelId, messageId }).
+const DISCORD_API = 'https://discord.com/api/v10';
+const discordHeaders = () => ({ Authorization: `Bot ${BOT_TOKEN()}`, 'Content-Type': 'application/json' });
+const garageChannelId = () => process.env.CHANNEL_GARAZ || '1518526763641212968';
+const TUNING_LABEL = { vykon: 'výkon', vizual: 'vizuální', ostatni: 'ostatní' };
+const moneyCz = (n) => `$${Math.round(Number(n) || 0).toLocaleString('cs-CZ')}`;
+
+async function deleteChannelMessage(channelId, messageId) {
+  if (!channelId || !messageId || !BOT_TOKEN()) return false;
+  try {
+    await axios.delete(`${DISCORD_API}/channels/${channelId}/messages/${messageId}`, { headers: discordHeaders() });
+    return true;
+  } catch (err) {
+    if (err.response && err.response.status === 404) return true;   // už je pryč
+    console.error('[DISCORD] Smazání zprávy selhalo:', err.response?.data || err.message);
+    return false;
+  }
+}
+
+// Vždy pošle jako embed (ne jako obrázkovou kartu), protože potřebujeme ID zprávy.
+async function postEmbedGetRef(channelId, embed) {
+  if (!channelId || !BOT_TOKEN()) return null;
+  try {
+    const res = await axios.post(`${DISCORD_API}/channels/${channelId}/messages`, { embeds: [stylizuj(embed)] }, { headers: discordHeaders() });
+    return { channelId, messageId: res.data && res.data.id };
+  } catch (err) {
+    console.error('[DISCORD] Odeslání příspěvku vozu selhalo:', err.response?.data || err.message);
+    return null;
+  }
+}
+
+function buildGarageEmbed(car, { akce = 'edit', uzivatel, discordUsername, imageUrl } = {}) {
+  const tuning = Array.isArray(car.tuning) ? car.tuning : [];
+  const sum = tuning.reduce((a, t) => a + (Number(t.cena) || 0), 0);
+  const base = Number(car.cena) || 0;
+  const titulky = {
+    new: '🚗 NOVÝ VŮZ PŘIDÁN DO GARÁŽE (web)',
+    edit: `🛠 VŮZ UPRAVEN — ${car.nazev || ''}`,
+    tuning: `🔧 NOVÝ TUNING — ${car.nazev || ''}`,
+    'tuning-removed': `🛠 TUNING UPRAVEN — ${car.nazev || ''}`,
+  };
+  const fields = [
+    { name: '🔑 SPZ', value: car.spz || '—', inline: true },
+    { name: '🚙 Model', value: car.nazev || '—', inline: true },
+    { name: '💰 Základní cena', value: base ? moneyCz(base) + ' SAD' : '—', inline: true },
+  ];
+  if (tuning.length) {
+    fields.push({ name: '🔧 Tuning celkem', value: moneyCz(sum), inline: true });
+    fields.push({ name: '📈 Celková hodnota', value: moneyCz(base + sum) + ' SAD', inline: true });
+    const lines = [...tuning].sort((a, b) => String(a.datum || '').localeCompare(String(b.datum || ''))).map((t) => {
+      const d = t.datum ? t.datum.split('-').reverse().slice(0, 2).map(Number).join('. ') + '.' : '';
+      return `• ${t.nazev} — ${moneyCz(t.cena)} (${TUNING_LABEL[t.typ] || t.typ}${d ? ', ' + d : ''})`;
+    });
+    let txt = '', shown = 0;
+    for (const l of lines.slice().reverse()) {          // nejnovější první, vejde se max ~1000 znaků
+      if ((txt + l + '\n').length > 980) break;
+      txt += l + '\n'; shown++;
+    }
+    if (shown < lines.length) txt += `… a dalších ${lines.length - shown}`;
+    fields.push({ name: `🧰 Tuning (${tuning.length})`, value: txt.trim() || '—', inline: false });
+  }
+  fields.push({ name: '🧾 Koupil', value: car.kupil || '—', inline: true });
+  fields.push({ name: '📋 Přidal', value: car.pridal || uzivatel || '—', inline: true });
+  if (car.ucel) fields.push({ name: '📝 Účel / poznámka', value: String(car.ucel).slice(0, 1000), inline: false });
+  if (uzivatel) fields.push({ name: '👤 Zadal', value: discordUsername ? `${uzivatel}\n(@${discordUsername})` : uzivatel, inline: true });
+
+  const embed = {
+    title: titulky[akce] || titulky.edit,
+    color: 0xC9A84C,
+    fields,
+    timestamp: new Date().toISOString(),
+    author: EVELYN_AUTHOR,
+    description: uvod(uzivatel || car.pridal || '—', 'garaz'),
+  };
+  if (imageUrl) embed.image = { url: imageUrl };
+  return embed;
+}
+
+// Najde staré příspěvky vozu v kanálu podle SPZ (pro vozy, které ještě nemají uložené ID).
+async function findGaragePostIds(channelId, spz) {
+  const want = String(spz || '').trim().toLowerCase();
+  if (!want) return [];
+  const msgs = await getChannelMessages(channelId, 100);
+  const ids = [];
+  for (const m of msgs) {
+    if (!m || !m.author || !m.author.bot) continue;
+    const hit = (m.embeds || []).some((e) => (e.fields || []).some((f) => String(f.value || '').trim().toLowerCase() === want));
+    if (hit) ids.push(m.id);
+  }
+  return ids.slice(0, 5);
+}
+
+async function replaceGaragePost(car, opts = {}) {
+  const channelId = garageChannelId();
+  if (!BOT_TOKEN()) return { ok: false, error: 'Discord bot není nastavený' };
+  const ref = await postEmbedGetRef(channelId, buildGarageEmbed(car, opts));
+  if (!ref || !ref.messageId) return { ok: false, error: 'Příspěvek se nepodařilo odeslat do Discordu' };
+
+  let deletedOld = false;
+  const old = car.discord && car.discord.messageId ? [{ channelId: car.discord.channelId || channelId, id: car.discord.messageId }] : [];
+  if (!old.length && opts.akce !== 'new') {
+    try { (await findGaragePostIds(channelId, car.spz)).filter((id) => id !== ref.messageId).forEach((id) => old.push({ channelId, id })); }
+    catch (e) { console.error('[DISCORD] Hledání starého příspěvku:', e.message); }
+  }
+  for (const o of old) { if (o.id !== ref.messageId && await deleteChannelMessage(o.channelId, o.id)) deletedOld = true; }
+  return { ok: true, ref, deletedOld };
+}
+
 async function notifyUcet(typ, castka, valuta, poznamka, uzivatel) {
   const channelId = process.env.CHANNEL_UCETNICTVI;
   const color = typ === 'PŘÍJEM' ? 0x00FF88 : 0xFF4444;
@@ -998,5 +1113,6 @@ module.exports = {
   getAnnouncementMessages, isUserOnServer, getMemberRoles, notifyGalerie, notifyBazarNove,
   notifyBazarProdano, notifyBazarZajem, dmUser, sendPasswordResetDM,
   notifyReserveFundDluznici, notifyReserveFundZaplaceno,
+  replaceGaragePost, deleteChannelMessage, buildGarageEmbed,
   onDarkchatMessage, sendDarkchatMessage, getDarkchatMessages, getVysilackaMessages,
 };

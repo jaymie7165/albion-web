@@ -99,6 +99,7 @@ function renderNemovitosti(req) {
 
   <script>
     const CAN_MANAGE = ${canManage ? 'true' : 'false'};
+    const SHOW_MAP = ${req.session.scope !== 'legal' ? 'true' : 'false'};   // Legál mapu nemá
     let ITEMS = [];
     let pendingImages = [];
     let editingId = null;
@@ -129,6 +130,7 @@ function renderNemovitosti(req) {
           (it.popis?('<div class="nem-desc">'+esc(it.popis)+'</div>'):'')+
           '<div class="nem-meta"><span>Přidal '+esc(it.pridal)+'</span><span>'+esc(it.createdAtText||'')+'</span></div>'+
           '<div class="nem-actions">'+
+            (SHOW_MAP ? '<a class="nem-btn" style="text-align:center;text-decoration:none;display:flex;align-items:center;justify-content:center" href="/mapa?nem='+encodeURIComponent(it.id)+'">Na mapě</a>' : '')+
             '<button class="nem-btn" onclick="downloadNemCard(&quot;'+it.id+'&quot;)">Stáhnout kartu</button>'+
             (CAN_MANAGE ? (
               '<button class="nem-btn" onclick="editNem(&quot;'+it.id+'&quot;)">Upravit</button>'+

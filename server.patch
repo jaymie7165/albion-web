@@ -1,0 +1,238 @@
+--- a/server.js	2026-12-18 07:59:08.804677000 +0000
++++ b/server.js	2026-12-19 05:04:45.247282895 +0000
+@@ -32,6 +32,7 @@
+ const { renderInformace } = require('./views/informace');
+ const { renderDenik } = require('./views/denik');
+ const { renderGaraz } = require('./views/garaz');
++const { renderMapa } = require('./views/mapa');
+ const { renderNemovitosti } = require('./views/nemovitosti');
+ const { renderWeedSazeni } = require('./views/weed-sazeni');
+ const { renderBlackbook } = require('./views/blackbook');
+@@ -58,6 +59,11 @@
+ 
+ // ── TRVALÉ ÚLOŽIŠTĚ ──────────────────────────────────────────────────────────
+ const DATA_DIR = process.env.RAILWAY_VOLUME_MOUNT_PATH || path.join(__dirname, 'data');
++
++// Žurnál změn dat (diff + rollback v Auditu) — háček v utils.writeJsonAtomic()
++const journal = require('./audit-journal').create({
++  dataDir: DATA_DIR, utils: require('./utils'), onRollback: (file) => journalAfterRollback(file),
++});
+ if (!fs.existsSync(DATA_DIR)) { try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) { console.error('[DATA_DIR]', e.message); } }
+ console.log(`[STORAGE] Trvalá data se ukládají do: ${DATA_DIR}${process.env.RAILWAY_VOLUME_MOUNT_PATH ? ' (Railway Volume)' : ' (lokální složka — NEPŘETRVÁ na Railway bez Volume!)'}`);
+ 
+@@ -156,6 +162,7 @@
+ app.use(applyViewAs);
+ app.use(applyScope);
+ app.use(scopeGate);
++app.use(journal.middleware());   // kdo/která routa provedla zápis (pro Audit → Změny dat)
+ // Vzhled podle sekce: Caledonia (legal) / Obsidian (illegal)
+ app.use((req, res, next) => {
+   const send = res.send.bind(res);
+@@ -1514,7 +1521,14 @@
+ // ── SSE — živé notifikace ─────────────────────────────────────────────────────
+ const sseClients = new Set();
+ 
++let stockHistory = null;   // nastaví se níž (stock-history.js)
++function journalAfterRollback(file) {
++  if (file === 'scopes.json') SCOPES_CACHE = null;   // jediné úložiště s cache v paměti
++  const ev = { 'garage.json': 'garageUpdate', 'nemovitosti.json': 'nemovitostiUpdate', 'map-data.json': 'mapUpdate' }[file];
++  if (ev) broadcastSSE(ev, { action: 'rollback' });
++}
+ function broadcastSSE(event, data) {
++  if (event === 'skladUpdate' && stockHistory) stockHistory.touch();
+   const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+   for (const client of sseClients) {
+     // Legál nesmí dostávat události ze skladu, účetnictví apod.
+@@ -3085,8 +3099,12 @@
+     sheets.getAccountingSummary().catch(() => ({ usd: 0, pesos: 0 })),
+     sheets.getRecentRows('Účetnictví', 5).catch(() => []),
+   ]);
+-  return { zbrane, weed, drogy, chemky, ucet, recentUcet };
++  return { zbrane, weed, drogy, chemky, ucet, recentUcet, prahy: loadThresholds() };
+ }
++stockHistory = require('./stock-history')({
++  app, sheets, requireAuth, requireAccess, dataDir: DATA_DIR, writeJsonAtomic,
++  getSummary: buildSkladSummary, loadThresholds,
++});
+ app.get('/api/sklad/summary', requireAuth, async (req, res) => {
+   try { res.json({ ok: true, ...(await buildSkladSummary()) }); }
+   catch (e) { res.json({ ok: false, error: e.message }); }
+@@ -3282,97 +3300,15 @@
+   res.json({ ok: true, cars });
+ });
+ 
+-app.post('/api/garage', requireAuth, async (req, res) => {
+-  let { spz, nazev, cena, kupil, ucel, image } = req.body;
+-  const ucelRaw = ucel;
+-  spz = sanitizeText(spz, 12);
+-  nazev = sanitizeText(nazev, 80);
+-  ucel = ucelRaw ? sanitizeText(ucelRaw, 400) : null;
+-  kupil = sanitizeText(kupil, 80) || req.session.icName;
+-  const cenaNum = parseFloat(cena);
+-
+-  if (!spz) return res.json({ ok: false, error: 'Vyplň SPZ vozu (max 12 znaků)' });
+-  if (!nazev) return res.json({ ok: false, error: 'Vyplň název / model vozu' });
+-  if (!isAmount(cenaNum, 50_000_000)) return res.json({ ok: false, error: 'Neplatná cena v SAD' });
+-  if (ucelRaw && !ucel) return res.json({ ok: false, error: 'Účel je příliš dlouhý (max 400 znaků)' });
+-
+-  const imagePath = await saveGarageImage(image, null);
+-
+-  const cars = loadGarage();
+-  const car = {
+-    id: `car_${Date.now()}_${Math.floor(Math.random() * 1e6)}`,
+-    spz: spz.toUpperCase(),
+-    nazev,
+-    cena: cenaNum,
+-    kupil,
+-    ucel: ucel || '',
+-    image: imagePath,
+-    verejne: req.body.verejne === true,
+-    pridal: req.session.icName,
+-    createdAt: Date.now(),
+-    createdAtText: sheets.timestamp ? sheets.timestamp() : new Date().toLocaleString('cs-CZ'),
+-  };
+-  cars.push(car);
+-  saveGarage(cars);
+-  broadcastSSE('garageUpdate', { action: 'add', car: { spz: car.spz, nazev: car.nazev } });
+-
+-  const imageUrl = car.image ? `${req.protocol}://${req.get('host')}${car.image}` : null;
+-  discord.notifyGarage(car, req.session.icName, req.session.discordUsername, imageUrl)
+-    .catch(e => console.error('[DISCORD GARAGE]', e.message));
+-
+-  res.json({ ok: true, car });
+-});
+-
+-app.put('/api/garage/:id', requireAuth, async (req, res) => {
+-  if (req.session.accessLevel !== 1) return res.status(403).json({ ok: false, error: 'Úpravu vozidel smí provádět jen Founder/Council' });
+-  const cars = loadGarage();
+-  const car = cars.find(c => c.id === req.params.id);
+-  if (!car) return res.json({ ok: false, error: 'Vůz nenalezen' });
+-
+-  let { spz, nazev, cena, kupil, ucel, image } = req.body;
+-  spz = sanitizeText(spz, 12);
+-  nazev = sanitizeText(nazev, 80);
+-  ucel = ucel != null ? sanitizeText(ucel, 400) : '';
+-  kupil = sanitizeText(kupil, 80);
+-  const cenaNum = parseFloat(cena);
+-
+-  if (!spz) return res.json({ ok: false, error: 'Vyplň SPZ vozu (max 12 znaků)' });
+-  if (!nazev) return res.json({ ok: false, error: 'Vyplň název / model vozu' });
+-  if (!isAmount(cenaNum, 50_000_000)) return res.json({ ok: false, error: 'Neplatná cena v SAD' });
+-
+-  car.spz = spz.toUpperCase();
+-  car.nazev = nazev;
+-  car.cena = cenaNum;
+-  car.kupil = kupil || car.kupil;
+-  car.ucel = ucel || '';
+-  if (req.body.verejne !== undefined) car.verejne = req.body.verejne === true;
+-  if (image) car.image = await saveGarageImage(image, car.image);
+-  else if (image === '') {
+-    if (car.image && car.image.startsWith('/garage-uploads/')) {
+-      fs.unlink(path.join(GARAGE_UPLOADS_DIR, path.basename(car.image)), () => {});
+-    }
+-    car.image = null;
+-  }
+-  car.updatedAt = Date.now();
+-
+-  saveGarage(cars);
+-  broadcastSSE('garageUpdate', { action: 'edit', car: { spz: car.spz, nazev: car.nazev } });
+-  res.json({ ok: true, car });
++// Garáž 2.0: vytvoření / úprava / tuning / smazání + výměna příspěvku na Discordu (garage-api.js)
++require('./garage-api')({
++  app, requireAuth, discord, journal, broadcastSSE, sanitizeText, isAmount, sheets,
++  loadGarage, saveGarage, saveGarageImage, uploadsDir: GARAGE_UPLOADS_DIR,
+ });
+ 
+-app.delete('/api/garage/:id', requireAuth, (req, res) => {
+-  if (req.session.accessLevel !== 1) return res.status(403).json({ ok: false, error: 'Mazání vozidel smí provádět jen Founder/Council' });
+-  let cars = loadGarage();
+-  const car = cars.find(c => c.id === req.params.id);
+-  if (!car) return res.json({ ok: false, error: 'Vůz nenalezen' });
+-  if (car.image && car.image.startsWith('/garage-uploads/')) {
+-    fs.unlink(path.join(GARAGE_UPLOADS_DIR, path.basename(car.image)), () => {});
+-  }
+-  cars = cars.filter(c => c.id !== req.params.id);
+-  saveGarage(cars);
+-  broadcastSSE('garageUpdate', { action: 'remove', id: req.params.id });
+-  res.json({ ok: true });
+-});
++// Audit: rollback řádků v Sheets + žurnál změn dat (audit-api.js)  ·  Mapa GTA V (mapa-api.js)
++require('./audit-api')({ app, requireAuth, requireAccess, sheets, journal, broadcastSSE });
++require('./mapa-api')({ app, requireAuth, dataDir: DATA_DIR, writeJsonAtomic, broadcastSSE, sanitizeText });
+ 
+ // ══════════════════════════════════════════════════════════════════════
+ // NEMOVITOSTI
+@@ -3713,9 +3649,11 @@
+       return 'discord';
+     };
+ 
++    const { makeTracker, rowKey, markerOf, annotateRollbacks } = require('./audit-events');
+     const events = [];
+ 
+     const addRows = (rows, sekce, icon) => {
++      const track = makeTracker(sekce);   // běžící stav pro sloupec "Před → Po"
+       // Stejný problém jako v sheets.js: dřív se natvrdo přeskakoval první
+       // řádek jako hlavička (`i = 1`), takže nově založený list (např.
+       // "Reserve Fond" bez ruční hlavičky) přišel v Auditu o svůj jediný
+@@ -3773,6 +3711,7 @@
+         const cas = r[0] && r[0].toString().trim() ? r[0] : (new Date().toLocaleString('cs-CZ', { timeZone: 'Europe/Prague' }));
+         const typ = (r[1]||'').toString().toUpperCase();
+ 
++        const diff = track(r);
+         events.push({
+           cas,
+           sekce,
+@@ -3782,6 +3721,7 @@
+           detail,
+           source,
+           _raw: r,
++          row: i + 1, key: rowKey(r), rollbackOf: markerOf(r), diff,
+         });
+       }
+     };
+@@ -3795,6 +3735,7 @@
+     // — v Auditu je vidět jako vlastní sekce, ale NEPOČÍTÁ se do souhrnu
+     // hlavního účtu (ucetSouhrn níže), aby se oba účty nijak nemíchaly.
+     addRows(rezervaRows, 'Reserve Fond', '🏦');
++    annotateRollbacks(events);
+ 
+     const ucetSouhrn = {};
+     for (let i = 1; i < ucetRows.length; i++) {
+@@ -4891,12 +4832,12 @@
+ 
+ app.get('/sklad', requireAuth, requireAccess('sklad-view'), async (req, res) => {
+   try {
+-    const { zbrane, weed, drogy, chemky, ucet, recentUcet } = await buildSkladSummary();
++    const { zbrane, weed, drogy, chemky, ucet, recentUcet, prahy } = await buildSkladSummary();
+     const cenik = loadCenik();
+     const katalog = loadKatalog();
+-    res.send(renderDashboard(req, { zbrane, weed, drogy, chemky, ucet, recentUcet, cenik, katalog }));
++    res.send(renderDashboard(req, { zbrane, weed, drogy, chemky, ucet, recentUcet, cenik, katalog, prahy }));
+   } catch (e) {
+-    res.send(renderDashboard(req, { zbrane: {}, weed: {}, drogy: {}, chemky: {}, ucet: { usd: 0, pesos: 0 }, recentUcet: [], cenik: loadCenik(), katalog: loadKatalog() }));
++    res.send(renderDashboard(req, { zbrane: {}, weed: {}, drogy: {}, chemky: {}, ucet: { usd: 0, pesos: 0 }, recentUcet: [], cenik: loadCenik(), katalog: loadKatalog(), prahy: loadThresholds() }));
+   }
+ });
+ 
+@@ -4942,6 +4883,7 @@
+ });
+ app.get('/denik', requireAuth, (req, res) => res.send(renderDenik(req)));
+ app.get('/garaz', requireAuth, (req, res) => res.send(renderGaraz(req)));
++app.get('/mapa', requireAuth, requireAccess('mapa'), (req, res) => res.send(renderMapa(req)));
+ app.get('/leaderboard', requireAuth, (req, res) => res.send(renderLeaderboard(req)));
+ app.get('/spis', requireAuth, requireAccess('spis'), (req, res) => {
+   res.send(renderSpisy(req));
+@@ -4978,8 +4920,11 @@
+ // ── GARBAGE COLLECTION OSAMOCENÝCH NAHRANÝCH SOUBORŮ ──
+ function gcOrphanedUploads() {
+   try {
+-    const garageFiles = new Set(loadGarage().map(c => c.image && path.basename(c.image)).filter(Boolean));
+-    fs.readdirSync(GARAGE_UPLOADS_DIR).forEach(f => {
++    const garageFiles = new Set();
++    loadGarage().forEach(c => { [c.image, ...(c.fotky || []).map(x => x.url)].forEach(u => { if (u) garageFiles.add(path.basename(u)); }); });
++    let garageOk = true;   // poškozený garage.json => nic nemazat (jinak by se smazaly všechny fotky)
++    try { if (fs.existsSync(GARAGE_FILE)) JSON.parse(fs.readFileSync(GARAGE_FILE, 'utf8')); } catch { garageOk = false; }
++    if (garageOk) fs.readdirSync(GARAGE_UPLOADS_DIR).forEach(f => {
+       if (!garageFiles.has(f)) { try { fs.unlinkSync(path.join(GARAGE_UPLOADS_DIR, f)); console.log('[GC] Smazán osamocený garage upload:', f); } catch (e) {} }
+     });
+   } catch (e) {}

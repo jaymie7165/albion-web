@@ -5,6 +5,7 @@ const { renderNav } = require('../nav');
  
 function renderGaraz(req) {
   const canManage = req.session.accessLevel === 1; // jen Founder/Council smí mazat/upravovat vozy
+  const me = JSON.stringify(req.session.icName || '').replace(/</g, '\\u003c'); // kdo je přihlášen (tuning smí i ten, kdo vůz přidal/koupil)
   return `<!DOCTYPE html><html lang="cs"><head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Caledonia — Garáž</title>
@@ -85,6 +86,35 @@ function renderGaraz(req) {
     .upload-zone.has-image .upload-clear{display:flex}
     .upload-zone.has-image .upload-zone-text,.upload-zone.has-image svg{display:none}
  
+    /* ── TUNING ── */
+    .car-breakdown{display:flex;gap:0.9rem;flex-wrap:wrap;font-family:var(--font-mono);font-size:0.74rem;color:var(--ivory-faint);margin-top:-0.2rem}
+    .car-breakdown span:last-child{color:var(--sec,var(--oxblood-bright))}
+    .tune-box{max-width:640px;max-height:92vh;overflow-y:auto}
+    .tune-chips{display:flex;flex-wrap:wrap;gap:0.5rem;margin:0.4rem 0 1.1rem}
+    .tune-chip{border:1px solid var(--border-brass);padding:0.35rem 0.7rem;font-family:var(--font-mono);font-size:0.78rem;color:var(--ivory-dim)}
+    .tune-chip b{color:var(--ivory);margin-left:0.35rem}
+    .tune-chip.total{border-color:var(--sec,var(--oxblood-bright));color:var(--sec,var(--oxblood-bright))}
+    .tune-list{display:flex;flex-direction:column;border-top:1px solid var(--border);margin-bottom:1.1rem}
+    .tune-row{display:grid;grid-template-columns:5.2rem 1fr auto auto;gap:0.7rem;align-items:baseline;padding:0.6rem 0.2rem;border-bottom:1px solid var(--border);font-size:0.86rem}
+    .tune-date{font-family:var(--font-mono);font-size:0.74rem;color:var(--ivory-faint)}
+    .tune-name small{display:block;color:var(--ivory-faint);font-size:0.74rem;margin-top:0.1rem}
+    .tune-type{font-family:var(--font-label);font-size:0.7rem;letter-spacing:0.05em;text-transform:uppercase;padding:0.05rem 0.5rem;border:1px solid var(--border-brass);color:var(--ivory-dim);white-space:nowrap}
+    .tune-type.vykon{color:#E3B04B;border-color:#E3B04B}.tune-type.vizual{color:#6FA8C9;border-color:#6FA8C9}
+    .tune-price{font-family:var(--font-mono);color:var(--ivory);white-space:nowrap}
+    .tune-del{background:none;border:0;color:var(--ivory-faint);cursor:pointer;font-size:0.95rem;padding:0 0.3rem}
+    .tune-del:hover{color:#E0645C}
+    .tune-photos{display:flex;gap:0.5rem;overflow-x:auto;padding-bottom:0.4rem;margin-bottom:1.1rem}
+    .tune-photos a{flex:0 0 96px;display:block;position:relative}
+    .tune-photos img{width:96px;height:62px;object-fit:cover;border:1px solid var(--border-brass);display:block}
+    .tune-photos small{display:block;font-size:0.66rem;color:var(--ivory-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:96px}
+    .tune-form{border-top:1px solid var(--border);padding-top:1rem}
+    .tune-form h4{font-family:var(--font-display);font-size:1.05rem;color:var(--ivory);margin:0 0 0.7rem;font-weight:600}
+    .tune-need{font-size:0.8rem;color:var(--ivory-dim);margin:0.3rem 0 0.9rem;line-height:1.5}
+    .tune-need b{color:var(--sec,var(--oxblood-bright))}
+    .tune-zone{min-height:96px}
+    .tune-empty{color:var(--ivory-faint);font-style:italic;padding:0.8rem 0.2rem;font-size:0.86rem}
+    @media(max-width:640px){.tune-row{grid-template-columns:1fr auto;grid-template-areas:'d p' 'n n' 't x'}.tune-row .tune-date{grid-area:d}.tune-row .tune-price{grid-area:p}.tune-row .tune-name{grid-area:n}.tune-row .tune-type{grid-area:t;justify-self:start}.tune-row .tune-del{grid-area:x;justify-self:end}}
+
     @media(max-width:640px){.garage-grid{grid-template-columns:1fr}}
   </style>
   </head><body>
@@ -111,7 +141,7 @@ function renderGaraz(req) {
   <div class="modal-overlay" id="carModal">
     <div class="modal-box" id="carModalBox" style="max-width:500px">
       <div class="modal-title" id="carModalTitle">Přidat vůz</div>
-      <div class="modal-subtitle">Vyplň údaje. Fotku vlož přes Ctrl+V nebo nahraj ze souboru.</div>
+      <div class="modal-subtitle" id="carModalSub">Vyplň údaje. Fotku vlož přes Ctrl+V nebo nahraj ze souboru.</div>
  
       <div class="form-group" style="margin-bottom:1rem">
         <label>Fotka vozu</label>
@@ -138,6 +168,20 @@ function renderGaraz(req) {
       </div>
     </div>
   </div>
+  <!-- Tuning modal -->
+  <div class="modal-overlay" id="tuneModal">
+    <div class="modal-box tune-box">
+      <div class="modal-title" id="tuneTitle">Tuning</div>
+      <div class="modal-subtitle" id="tuneSub"></div>
+      <div class="tune-chips" id="tuneChips"></div>
+      <div class="folio-label" style="margin-bottom:0.4rem">Zapsaný tuning</div>
+      <div class="tune-list" id="tuneList"></div>
+      <div class="folio-label" style="margin-bottom:0.5rem">Fotky vozu</div>
+      <div class="tune-photos" id="tunePhotos"></div>
+      <div class="tune-form" id="tuneForm"></div>
+      <div class="modal-actions"><button class="modal-btn-cancel" onclick="closeTune()">Zavřít</button></div>
+    </div>
+  </div>
   <div class="toast" id="toast"></div>
  
   <script>
@@ -148,11 +192,17 @@ function renderGaraz(req) {
     window.deleteCar=function(id){_garageHandlers.del&&_garageHandlers.del(id);};
     window.submitCar=function(){_garageHandlers.submit&&_garageHandlers.submit();};
     window.clearCarImage=function(e){_garageHandlers.clearImg&&_garageHandlers.clearImg(e);};
+    window.openTune=function(id){_garageHandlers.tune&&_garageHandlers.tune(id);};
+    window.closeTune=function(){_garageHandlers.tuneClose&&_garageHandlers.tuneClose();};
  
     document.addEventListener('DOMContentLoaded',function(){
       const CAN_MANAGE=${canManage};
+      const ME=${me};
       let CARS=[],editingCarId=null,pendingImageData=null;
-      function esc(s){return(s==null?'':String(s)).replace(/</g,'&lt;');}
+      function esc(s){return(s==null?'':String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+      function canTune(car){return CAN_MANAGE||(ME&&(car.pridal===ME||car.kupil===ME));}
+      function tuneSum(car){return (car.tuning||[]).reduce(function(a,t){return a+(+t.cena||0);},0);}
+      function fmtDate(d){if(!d)return '';var p=String(d).split('-');return p.length===3?((+p[2])+'. '+(+p[1])+'. '+p[0]):d;}
       function money(n){return '$'+Math.round(n||0).toLocaleString('cs-CZ');}
  
       function carCardHtml(car){
@@ -164,14 +214,16 @@ function renderGaraz(req) {
           '<div class="car-photo">'+photo+'<div class="car-plate">'+esc(car.spz)+'</div></div>'+
           '<div class="car-body">'+
             '<div class="car-name">'+esc(car.nazev)+'</div>'+
-            '<div class="car-price">'+money(car.cena)+'<span class="tag">PDM · SAD</span></div>'+
+            '<div class="car-price">'+money((+car.cena||0)+tuneSum(car))+'<span class="tag">'+(tuneSum(car)?'celková hodnota · SAD':'PDM · SAD')+'</span></div>'+
+            (tuneSum(car)?'<div class="car-breakdown"><span>Základ '+money(car.cena)+'</span><span>Tuning +'+money(tuneSum(car))+'</span></div>':'')+
             '<div class="car-meta"><span>Koupil</span><span>'+esc(car.kupil)+'</span></div>'+
             (car.ucel?'<div class="car-purpose">'+esc(car.ucel)+'</div>':'<div class="car-purpose" style="color:var(--ivory-faint);font-style:italic">Účel nezadán</div>')+
-            (CAN_MANAGE?(
             '<div class="car-actions">'+
-              '<button class="car-action-btn" onclick="editCar(&quot;'+car.id+'&quot;)">Upravit</button>'+
-              '<button class="car-action-btn danger" onclick="deleteCar(&quot;'+car.id+'&quot;)">Smazat</button>'+
-            '</div>'):'')+
+              '<button class="car-action-btn" onclick="openTune(&quot;'+esc(car.id)+'&quot;)">Tuning'+((car.tuning||[]).length?' ('+car.tuning.length+')':'')+'</button>'+
+              (CAN_MANAGE?(
+              '<button class="car-action-btn" onclick="editCar(&quot;'+esc(car.id)+'&quot;)">Upravit</button>'+
+              '<button class="car-action-btn danger" onclick="deleteCar(&quot;'+esc(car.id)+'&quot;)">Smazat</button>'):'')+
+            '</div>'+
           '</div>'+
         '</div>';
       }
@@ -211,7 +263,7 @@ function renderGaraz(req) {
           const res=await fetch('/api/garage',{cache:'no-store'});
           const data=await res.json();
           document.getElementById('garage-loading').style.display='none';
-          CARS=data.cars||[];renderGarage();
+          CARS=data.cars||[];renderGarage();if(tuneCarId&&!tuneBusy)renderTune();
         }catch(e){document.getElementById('garage-loading').textContent='Chyba načtení: '+e.message;}
       }
  
@@ -219,7 +271,7 @@ function renderGaraz(req) {
         ['car-spz','car-cena','car-nazev','car-kupil','car-ucel'].forEach(id=>document.getElementById(id).value='');
         pendingImageData=null;setUploadPreview(null);editingCarId=null;
       }
-      function openCarModal(){if(window.albionPaper)window.albionPaper();resetCarForm();document.getElementById('carModalTitle').textContent='Přidat vůz';document.getElementById('carModalConfirmBtn').textContent='Uložit vůz';document.getElementById('carModal').classList.add('open');}
+      function openCarModal(){if(window.albionPaper)window.albionPaper();resetCarForm();document.getElementById('carModalSub').textContent='Vyplň údaje. Fotku vlož přes Ctrl+V nebo nahraj ze souboru.';document.getElementById('carModalTitle').textContent='Přidat vůz';document.getElementById('carModalConfirmBtn').textContent='Uložit vůz';document.getElementById('carModal').classList.add('open');}
       function closeCarModal(){document.getElementById('carModal').classList.remove('open');}
       function editCar(id){
         if(window.albionPaper)window.albionPaper();
@@ -230,7 +282,10 @@ function renderGaraz(req) {
         document.getElementById('car-nazev').value=car.nazev||'';
         document.getElementById('car-kupil').value=car.kupil||'';
         document.getElementById('car-ucel').value=car.ucel||'';
+        // Po úpravě je POVINNÁ nová fotka (bot s ní nahradí příspěvek na Discordu) — původní jen ukážeme ztlumeně
         if(car.image)setUploadPreview(car.image);
+        pendingImageData=null;
+        document.getElementById('carModalSub').textContent='Po každé úpravě vozu nahraj NOVOU fotku — bot s ní nahradí původní příspěvek na Discordu.';
         document.getElementById('carModalTitle').textContent='Upravit vůz';
         document.getElementById('carModalConfirmBtn').textContent='Uložit změny';
         document.getElementById('carModal').classList.add('open');
@@ -249,12 +304,124 @@ function renderGaraz(req) {
         if(src){img.src=src;img.style.display='block';zone.classList.add('has-image');}
         else{img.src='';img.style.display='none';zone.classList.remove('has-image');}
       }
-      function clearCarImage(e){e.stopPropagation();pendingImageData='';setUploadPreview(null);}
+      function clearCarImage(e){e.stopPropagation();pendingImageData=editingCarId?null:'';setUploadPreview(null);}
       function fileToDataUrl(file,cb){
         if(!file||!file.type||!file.type.startsWith('image/'))return;
         const reader=new FileReader();reader.onload=()=>cb(reader.result);reader.readAsDataURL(file);
       }
  
+
+      // ── TUNING ─────────────────────────────────────────────────────────────
+      const TYPES={vykon:'Výkon',vizual:'Vizuální',ostatni:'Ostatní'};
+      let tuneCarId=null,tunePhoto=null,removeTid=null,tuneBusy=false;
+      const tuneEl=(id)=>document.getElementById(id);
+      function today(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+
+      function renderTune(){
+        const car=CARS.find(c=>c.id===tuneCarId);if(!car){closeTune();return;}
+        const list=(car.tuning||[]).slice().sort((a,b)=>String(b.datum||'').localeCompare(String(a.datum||''))||(b.createdAt||0)-(a.createdAt||0));
+        const sums={vykon:0,vizual:0,ostatni:0};list.forEach(t=>{sums[t.typ]=(sums[t.typ]||0)+(+t.cena||0);});
+        tuneEl('tuneTitle').textContent=car.nazev+' · '+car.spz;
+        tuneEl('tuneSub').textContent='Základní cena '+money(car.cena)+' — každý zápis tuningu zvyšuje hodnotu vozu';
+        tuneEl('tuneChips').innerHTML=
+          '<div class="tune-chip">Výkon<b>'+money(sums.vykon)+'</b></div>'+
+          '<div class="tune-chip">Vizuální<b>'+money(sums.vizual)+'</b></div>'+
+          '<div class="tune-chip">Ostatní<b>'+money(sums.ostatni)+'</b></div>'+
+          '<div class="tune-chip total">Celková hodnota<b>'+money((+car.cena||0)+tuneSum(car))+'</b></div>';
+        const mine=canTune(car);
+        tuneEl('tuneList').innerHTML=list.length?list.map(t=>
+          '<div class="tune-row"><span class="tune-date">'+esc(fmtDate(t.datum))+'</span>'+
+          '<span class="tune-name">'+esc(t.nazev)+(t.poznamka||t.pridal?'<small>'+esc(t.poznamka||'')+(t.poznamka&&t.pridal?' · ':'')+(t.pridal?esc(t.pridal):'')+'</small>':'')+'</span>'+
+          '<span class="tune-type '+esc(t.typ)+'">'+esc(TYPES[t.typ]||t.typ)+'</span>'+
+          '<span class="tune-price">'+money(t.cena)+(mine?' <button class="tune-del" title="Odebrat" onclick="this.blur();window.__tuneRemove(&quot;'+esc(t.id)+'&quot;)">✕</button>':'')+'</span></div>'
+        ).join(''):'<div class="tune-empty">Zatím žádný zapsaný tuning.</div>';
+        const photos=(car.fotky||[]).slice().reverse();
+        tuneEl('tunePhotos').innerHTML=photos.length?photos.map(f=>'<a href="'+esc(f.url)+'" target="_blank" rel="noopener"><img src="'+esc(f.url)+'" alt="" loading="lazy"><small>'+esc(f.popis||'')+'</small></a>').join(''):'<div class="tune-empty">Bez fotek.</div>';
+        renderTuneForm(car,mine);
+      }
+
+      function renderTuneForm(car,mine){
+        const f=tuneEl('tuneForm');
+        if(!mine){f.innerHTML='<div class="tune-need">Tuning zapisuje Founder/Council nebo ten, kdo vůz přidal či koupil.</div>';return;}
+        const removing=removeTid?(car.tuning||[]).find(t=>t.id===removeTid):null;
+        const zone='<div class="upload-zone tune-zone'+(tunePhoto?' has-image':'')+'" id="tuneZone" tabindex="0">'+
+          '<button type="button" class="upload-clear" id="tuneClear">✕</button>'+
+          '<img class="upload-preview" id="tunePreview" style="display:'+(tunePhoto?'block':'none')+'"'+(tunePhoto?' src="'+tunePhoto+'"':'')+'>'+
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="1"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>'+
+          '<div class="upload-zone-text"><strong>Klikni</strong> pro výběr &nbsp;·&nbsp; <strong>Ctrl+V</strong> screenshot</div></div>'+
+          '<input type="file" id="tuneFile" accept="image/*" style="display:none">';
+        if(removing){
+          f.innerHTML='<h4>Odebrat tuning: '+esc(removing.nazev)+'</h4><div class="tune-need"><b>Nová fotka je povinná</b> — bot s ní nahradí příspěvek na Discordu.</div>'+zone+
+            '<div class="modal-actions" style="margin-top:1rem"><button class="modal-btn-cancel" id="tuneCancelRemove">Zrušit</button><button class="modal-btn-confirm" id="tuneSubmit">Potvrdit odebrání</button></div>';
+        }else{
+          f.innerHTML='<h4>Zapsat tuning</h4>'+
+            '<div class="form-row"><div class="form-group"><label>Co se upravilo</label><input type="text" id="tu-nazev" placeholder="Motor, neon, laky…" maxlength="80"></div>'+
+            '<div class="form-group"><label>Cena (SAD)</label><input type="number" id="tu-cena" min="0" placeholder="40000"></div></div>'+
+            '<div class="form-row"><div class="form-group"><label>Typ</label><select id="tu-typ"><option value="vykon">Výkon (motor, brzdy, převody…)</option><option value="vizual">Vizuální</option><option value="ostatni">Ostatní</option></select></div>'+
+            '<div class="form-group"><label>Datum</label><input type="date" id="tu-datum" value="'+today()+'"></div></div>'+
+            '<div class="form-group" style="margin-bottom:0.8rem"><label>Poznámka (nepovinné)</label><input type="text" id="tu-pozn" maxlength="200"></div>'+
+            '<div class="tune-need"><b>Nová fotka vozu je povinná</b> — po uložení bot nahradí původní příspěvek na Discordu novým (se stavem tuningu a celkovou hodnotou).</div>'+zone+
+            '<div class="modal-actions" style="margin-top:1rem"><button class="modal-btn-confirm" id="tuneSubmit">Uložit tuning</button></div>';
+        }
+        bindTuneZone();
+        tuneEl('tuneSubmit').addEventListener('click',submitTune);
+        const cr=tuneEl('tuneCancelRemove');if(cr)cr.addEventListener('click',()=>{removeTid=null;tunePhoto=null;renderTune();});
+      }
+
+      function setTunePhoto(d){
+        tunePhoto=d;const z=tuneEl('tuneZone'),p=tuneEl('tunePreview');if(!z)return;
+        if(d){p.src=d;p.style.display='block';z.classList.add('has-image');}else{p.removeAttribute('src');p.style.display='none';z.classList.remove('has-image');}
+      }
+      function bindTuneZone(){
+        const z=tuneEl('tuneZone'),fi=tuneEl('tuneFile');
+        z.addEventListener('click',(e)=>{if(e.target.id==='tuneClear')return;fi.click();});
+        tuneEl('tuneClear').addEventListener('click',(e)=>{e.stopPropagation();setTunePhoto(null);});
+        fi.addEventListener('change',(e)=>{fileToDataUrl(e.target.files&&e.target.files[0],setTunePhoto);});
+        z.addEventListener('dragover',(e)=>{e.preventDefault();z.classList.add('drag-over');});
+        z.addEventListener('dragleave',()=>z.classList.remove('drag-over'));
+        z.addEventListener('drop',(e)=>{e.preventDefault();z.classList.remove('drag-over');fileToDataUrl(e.dataTransfer.files&&e.dataTransfer.files[0],setTunePhoto);});
+      }
+      document.addEventListener('paste',(e)=>{
+        if(!tuneEl('tuneModal').classList.contains('open')||!tuneEl('tuneZone'))return;
+        const items=e.clipboardData&&e.clipboardData.items;if(!items)return;
+        for(const it of items){if(it.type&&it.type.startsWith('image/')){fileToDataUrl(it.getAsFile(),setTunePhoto);e.preventDefault();break;}}
+      });
+
+      async function submitTune(){
+        if(tuneBusy)return;
+        const car=CARS.find(c=>c.id===tuneCarId);if(!car)return;
+        if(!tunePhoto)return showToast('Nahraj novou fotku vozu',true);
+        let url,method,payload;
+        if(removeTid){url='/api/garage/'+car.id+'/tuning/'+removeTid;method='DELETE';payload={image:tunePhoto};}
+        else{
+          const nazev=tuneEl('tu-nazev').value.trim(),cena=tuneEl('tu-cena').value;
+          if(!nazev)return showToast('Vyplň, co se na voze upravilo',true);
+          if(!cena||parseFloat(cena)<=0)return showToast('Vyplň platnou cenu tuningu',true);
+          url='/api/garage/'+car.id+'/tuning';method='POST';
+          payload={nazev:nazev,cena:cena,typ:tuneEl('tu-typ').value,datum:tuneEl('tu-datum').value||undefined,poznamka:tuneEl('tu-pozn').value.trim(),image:tunePhoto};
+        }
+        tuneBusy=true;const btn=tuneEl('tuneSubmit');btn.disabled=true;const old=btn.textContent;btn.textContent='Ukládám…';
+        try{
+          const res=await fetch(url,{method:method,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+          const data=await res.json();
+          if(data.ok){
+            if(window.albionSealThud)window.albionSealThud();
+            showToast((removeTid?'Tuning odebrán':'Tuning zapsán')+(data.discordOk===false?' — příspěvek na Discordu se nepodařilo obnovit':' · příspěvek na Discordu nahrazen'),data.discordOk===false);
+            removeTid=null;tunePhoto=null;
+            const i=CARS.findIndex(c=>c.id===car.id);if(i>=0&&data.car)CARS[i]=data.car;
+            renderGarage();renderTune();
+          }else showToast(data.error||'Chyba',true);
+        }catch(e){showToast('Chyba sítě: '+e.message,true);}
+        tuneBusy=false;const b2=tuneEl('tuneSubmit');if(b2){b2.disabled=false;b2.textContent=old;}
+      }
+
+      window.__tuneRemove=function(tid){removeTid=tid;tunePhoto=null;renderTune();};
+      function openTune(id){if(window.albionPaper)window.albionPaper();tuneCarId=id;removeTid=null;tunePhoto=null;tuneEl('tuneModal').classList.add('open');renderTune();}
+      function closeTune(){tuneEl('tuneModal').classList.remove('open');tuneCarId=null;removeTid=null;tunePhoto=null;}
+      _garageHandlers.tune=openTune;_garageHandlers.tuneClose=closeTune;
+      tuneEl('tuneModal').addEventListener('click',(e)=>{if(e.target===e.currentTarget)closeTune();});
+      document.addEventListener('keydown',(e)=>{if(e.key==='Escape'&&tuneEl('tuneModal').classList.contains('open'))closeTune();});
+
       _garageHandlers.open=openCarModal;_garageHandlers.close=closeCarModal;
       _garageHandlers.edit=editCar;_garageHandlers.del=deleteCar;
       _garageHandlers.submit=submitCar;_garageHandlers.clearImg=clearCarImage;
@@ -279,6 +446,7 @@ function renderGaraz(req) {
         if(!spz)return showToast('Vyplň SPZ vozu',true);
         if(!nazev)return showToast('Vyplň model / název',true);
         if(!cena||parseFloat(cena)<=0)return showToast('Vyplň platnou cenu',true);
+        if(editingCarId&&!pendingImageData)return showToast('Po úpravě vozu nahraj novou fotku',true);
         const btn=document.getElementById('carModalConfirmBtn');
         btn.disabled=true;btn.textContent='Ukládám…';
         const payload={spz,cena,nazev,kupil,ucel};
@@ -288,7 +456,7 @@ function renderGaraz(req) {
           const method=editingCarId?'PUT':'POST';
           const res=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
           const data=await res.json();
-          if(data.ok){if(window.albionSealThud)window.albionSealThud();showToast(editingCarId?'Vůz upraven':'Vůz zapsán');closeCarModal();loadGarage();}
+          if(data.ok){if(window.albionSealThud)window.albionSealThud();showToast((editingCarId?'Vůz upraven':'Vůz zapsán')+(data.discordOk===false?' — příspěvek na Discordu se nepodařilo obnovit':' · příspěvek na Discordu aktualizován'),data.discordOk===false);closeCarModal();loadGarage();}
           else showToast(data.error||'Chyba',true);
         }catch(e){showToast('Chyba sítě: '+e.message,true);}
         btn.disabled=false;btn.textContent=editingCarId?'Uložit změny':'Uložit vůz';

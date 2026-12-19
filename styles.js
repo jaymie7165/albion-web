@@ -35,6 +35,65 @@ function ledgerEmpty(text, compact, variant) {
   </div>`;
 }
 
+
+// ── AKCENT PODLE STRÁNKY / SEKCE ─────────────────────────────────────────────
+// Každá stránka (id = to, co view předává do renderNav(req, active)) a každá
+// skupina navigace má svůj odstín (hue, 0–360). Sytost a jas se berou z
+// aktuálního tématu, takže Caledonia/Obsidian i světlý režim zůstanou čitelné.
+// Úpravy barev dělej JEN tady v tabulkách. `null` = výchozí barva tématu.
+const SECTION_HUES = {   // klíč = id skupiny v nav.js
+  dashboard: null, osobni: 30, evidence: 200, finance: 148,
+  organizace: 262, komunita: 330, reference: 48, analytika: 218,
+};
+const PAGE_HUES = {      // klíč = `active` id stránky (přebíjí skupinu)
+  home: null, denik: 30,
+  sklad: 205, 'weed-sazeni': 112, garaz: 12, nemovitosti: 285, mapa: 172,
+  firma: 338, odvod: 168, blackbook: 352, 'profit-centrum': 150,
+  nastenska: 214, informace: 192, hierarchy: 268, rodokmen: 305, navigator: 178,
+  mentoring: 160, bazar: 38, galerie: 328, kodex: 52, lore: 24,
+  audit: 346, history: 346, statistiky: 224, leaderboard: 42, achievements: 48,
+  whiteboard: 188,
+};
+function buildAccentCss() {
+  const rule = (sel, h) => {
+    const dark  = `body:not(.light):has(${sel}){--sec:hsl(${h} 52% 66%);--sec-glow:hsl(${h} 52% 66% / .22);--oxblood-bright:hsl(${h} 50% 64%)!important;--oxblood:hsl(${h} 30% 22%)!important;--oxblood-faint:hsl(${h} 50% 64% / .11)!important;--oxblood-glow:hsl(${h} 50% 64% / .28)!important;--border-oxblood:hsl(${h} 50% 64% / .38)!important}`;
+    const light = `body.light:has(${sel}){--sec:hsl(${h} 56% 30%);--sec-glow:hsl(${h} 56% 30% / .14);--oxblood-bright:hsl(${h} 56% 26%);--oxblood:hsl(${h} 45% 32%);--oxblood-faint:hsl(${h} 56% 26% / .08);--oxblood-glow:hsl(${h} 56% 26% / .16);--border-oxblood:hsl(${h} 56% 26% / .30)}`;
+    return dark + '\n      ' + light;
+  };
+  const out = [];
+  for (const [id, h] of Object.entries(SECTION_HUES)) if (h != null) out.push(rule(`#appSidebar[data-section="${id}"]`, h));
+  for (const [id, h] of Object.entries(PAGE_HUES))    if (h != null) out.push(rule(`#appSidebar[data-page="${id}"]`, h));
+  return out.join('\n      ');
+}
+const ACCENT_CSS = buildAccentCss();
+
+const PAGE_TRANSITION_CSS = `
+      /* ── PLYNULÉ PŘECHODY MEZI STRÁNKAMI (cross-document View Transitions) ──
+         Chrome/Edge/Safari: plynulý crossfade i se změnou akcentu. Ostatní
+         prohlížeče: běžná navigace (nav.js jim nechá starý lehký fade). */
+      @view-transition{navigation:auto}
+      @media(prefers-reduced-motion:reduce){@view-transition{navigation:none}}
+      ::view-transition-group(root){animation-duration:.3s;animation-timing-function:cubic-bezier(.4,0,.2,1)}
+      html.lite::view-transition-group(*),html.lite::view-transition-old(*),html.lite::view-transition-new(*){animation-duration:0s!important}
+
+      /* ── AKCENT PODLE STRÁNKY (--sec = barva aktuální sekce) ── */
+      body{--sec:var(--oxblood-bright);--sec-glow:var(--oxblood-glow)}
+      ${ACCENT_CSS}
+      body .app-sidebar .sb-link.active{border-left-color:var(--sec)}
+      body .app-sidebar .sb-link.active svg{color:var(--sec)}
+      body .page-title::after{background:var(--sec)}
+      body .page-header{border-bottom-color:var(--sec-glow)}
+      body:not(.light):has(#appSidebar)::before{background:
+        radial-gradient(ellipse 60% 38% at 88% -6%,var(--sec-glow),transparent 70%),
+        radial-gradient(ellipse 50% 40% at 4% 106%,var(--sec-glow),transparent 72%),
+        linear-gradient(112deg,transparent 31%,rgba(190,170,140,.09) 31.15%,transparent 31.5%),
+        linear-gradient(64deg,transparent 57%,rgba(190,170,140,.07) 57.12%,transparent 57.4%),
+        linear-gradient(148deg,transparent 72%,rgba(184,145,90,.11) 72.1%,transparent 72.35%),
+        radial-gradient(ellipse at 70% 0,var(--panel3),transparent 60%)!important}
+      body.light:has(#appSidebar)::before{background:radial-gradient(ellipse 70% 50% at 85% -5%,var(--sec-glow),transparent 70%),radial-gradient(ellipse 55% 45% at 5% 105%,var(--sec-glow),transparent 70%)}
+      html.lite body:has(#appSidebar)::before{display:none!important}
+`;
+
 function baseStyles() {
   return `
     <link rel="icon" type="image/png" href="/logo.png">
@@ -838,6 +897,7 @@ function baseStyles() {
       .salon-dlazdice a:hover{border-color:var(--brass-bright)}
       .salon-dlazdice small{font-size:.95rem;color:var(--ivory-faint)}
       body .salon-dlazdice a{background:linear-gradient(transparent 50%,rgba(0,0,0,.85)),var(--foto) center/cover,radial-gradient(circle at 70% 20%,var(--panel4),var(--noir) 75%)}
+${PAGE_TRANSITION_CSS}
     </style>
     <script>document.addEventListener('DOMContentLoaded',()=>{
       const mark=()=>document.querySelectorAll('.typ-btn').forEach(b=>{

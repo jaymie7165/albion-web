@@ -19,6 +19,7 @@ const ICONS = {
   weed: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2C9 6 8 9 8 12a4 4 0 0 0 8 0c0-3-1-6-4-10Z"/><path d="M12 12v10"/></svg>',
   timer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2"/><path d="M9 2h6"/></svg>',
   garaz: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 13l2-6h14l2 6"/><rect x="2" y="13" width="20" height="6" rx="1"/><circle cx="7" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/></svg>',
+  mapa: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 4L3 6.5v13L9 17l6 2.5 6-2.5v-13L15 7 9 4z"/><path d="M9 4v13M15 7v12.5"/></svg>',
   nemovitosti: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg>',
   deposit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="6" width="20" height="14" rx="1"/><path d="M2 10h20"/></svg>',
   reserve: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 21V9l8-5 8 5v12"/><path d="M9 21v-6h6v6"/></svg>',
@@ -113,6 +114,7 @@ function renderNav(req, active) {
         { id: 'weed-sazeni', label: 'Weed', href: '/weed-sazeni', icon: ICONS.weed },
         { id: 'garaz', label: 'Garáž', href: '/garaz', icon: ICONS.garaz },
         can('nemovitosti') && { id: 'nemovitosti', label: 'Nemovitosti', href: '/nemovitosti', icon: ICONS.nemovitosti },
+        can('mapa') && { id: 'mapa', label: 'Mapa', href: '/mapa', icon: ICONS.mapa },
       ].filter(Boolean),
     },
     {
@@ -174,6 +176,8 @@ function renderNav(req, active) {
     if (org) org.links.unshift({ id: 'whiteboard', label: 'Whiteboard', href: '/whiteboard', icon: ICONS.whiteboard });
   }
 
+  const activeGroupId = (GROUPS.find(g => g.links.some(l => l.id === active)) || {}).id || '';
+
   const sidebarInner = GROUPS.map(g => `
         <div class="sb-eyebrow">${g.label}</div>
         ${g.links.map(l => `<a href="${l.href}" class="sb-link${l.id === active ? ' active' : ''}">${l.icon}<span>${l.label}</span></a>`).join('')}
@@ -185,7 +189,7 @@ function renderNav(req, active) {
   const obsidianScript = isLegal ? '' : `<script>${OBSIDIAN_JS}</script>`;
   return `
     ${obsidianBlock}
-    <div class="app-sidebar" id="appSidebar">
+    <div class="app-sidebar" id="appSidebar" data-page="${escapeHtml(String(active || ''))}" data-section="${escapeHtml(activeGroupId)}">
       <a href="/home" class="sb-brand">
         <img src="/logo.png" alt="Caledonia">
         <div class="sb-brand-name">CALEDONIA</div>
@@ -301,6 +305,7 @@ function renderNav(req, active) {
       </div>
     </div>
 
+    <script type="speculationrules">{"prefetch":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":["/logout","/auth/*","/api/*","/login*","/register*"]}}]},"eagerness":"conservative"}]}</script>
     ${obsidianScript}
     <script>
       const navBurger = document.getElementById('navBurger');
@@ -704,7 +709,10 @@ function renderNav(req, active) {
         modal.addEventListener('click',(e)=>{ if(e.target===modal) closeGlobalSearch(); });
       })();
 
+      // Plynulé přechody řeší CSS (View Transitions, viz styles.js). Starý lehký fade
+      // zůstává jen jako záloha pro prohlížeče bez podpory (např. Firefox).
       (function pageTransition(){
+        if ('onpagereveal' in window) return;
         document.addEventListener('click',(e)=>{
           const a=e.target.closest('a[href]'); if(!a)return;
           const href=a.getAttribute('href');

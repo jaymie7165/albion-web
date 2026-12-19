@@ -21,7 +21,13 @@ function escapeHtml(s) {
 // Zapíše do dočasného souboru ve stejné složce (rename je na stejném
 // filesystému atomická operace) a teprve pak ho přejmenuje na cílový název.
 // Pád procesu uprostřed zápisu tak nikdy nezanechá poškozený/nekompletní JSON.
+// Háček volaný PŘED každým zápisem (používá audit-journal.js pro diff/rollback).
+// Chyba v háčku nesmí nikdy zablokovat samotný zápis dat.
+let beforeWriteHook = null;
+function setBeforeWriteHook(fn) { beforeWriteHook = typeof fn === 'function' ? fn : null; }
+
 function writeJsonAtomic(filePath, data) {
+  if (beforeWriteHook) { try { beforeWriteHook(filePath, data); } catch (e) { console.error('[WRITE HOOK]', e.message); } }
   const dir = path.dirname(filePath);
   const tmp = path.join(dir, `.tmp-${path.basename(filePath)}-${process.pid}-${Date.now()}`);
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
@@ -59,4 +65,4 @@ function normalizeName(name, map) {
   return trimmed; // neznámý — vrátíme jak je
 }
 
-module.exports = { escapeHtml, writeJsonAtomic, buildNameMap, normalizeName };
+module.exports = { escapeHtml, writeJsonAtomic, setBeforeWriteHook, buildNameMap, normalizeName };
