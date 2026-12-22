@@ -227,34 +227,6 @@ const REDESIGN_CSS = String.raw`      /* ── hlavička stránky (hero) ──
 `;
 
 const PAGE_TRANSITION_CSS = `
-      /* ── PŘECHOD MEZI ZÁLOŽKAMI („Změna záložek“) ──────────────────────────
-         Celoobrazovkový přechod z pseudo-elementů <html> (funguje ve všech prohlížečích):
-         klik na odkaz → .tab-leaving (rychlé ztmavení) → nová stránka začíná jako
-         .tab-arriving (stejný obraz) → .tab-reveal (rozplynutí). Barva = akcent cílové stránky. */
-      html.tab-leaving::before,html.tab-arriving::before,html.tab-reveal::before,
-      html.tab-leaving::after,html.tab-arriving::after,html.tab-reveal::after{position:fixed;inset:0;z-index:2147483000;pointer-events:none;display:flex;align-items:center;justify-content:center}
-      html.tab-leaving::before,html.tab-arriving::before,html.tab-reveal::before{
-        content:"◆";font-size:.62rem;color:hsl(var(--tab-h,38) 55% 62%);padding-top:92px;
-        background:
-          linear-gradient(90deg,transparent,hsl(var(--tab-h,38) 55% 62% / .9),transparent) center calc(50% - 38px)/min(430px,72vw) 1px no-repeat,
-          linear-gradient(90deg,transparent,hsl(var(--tab-h,38) 55% 62% / .9),transparent) center calc(50% + 38px)/min(430px,72vw) 1px no-repeat,
-          url(/logo.png) center calc(50% - 118px)/74px 74px no-repeat,
-          radial-gradient(ellipse 46% 34% at 50% 50%,hsl(var(--tab-h,38) 60% 42% / .22),transparent 72%),
-          rgba(9,8,6,var(--tab-veil,.8));backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px)}
-      html.tab-leaving::after,html.tab-arriving::after,html.tab-reveal::after{
-        content:"Změna záložek";font-family:var(--font-display,'Cormorant Garamond',serif);font-weight:500;font-size:clamp(1.8rem,4.2vw,2.7rem);
-        letter-spacing:.02em;color:#f0e6d2;text-shadow:0 2px 24px rgba(0,0,0,.6)}
-      html.tab-leaving::before,html.tab-leaving::after{animation:tabIn .16s ease-out both;pointer-events:auto}
-      html.tab-reveal::before,html.tab-reveal::after{animation:tabOut .34s ease-in both}
-      @keyframes tabIn{from{opacity:0}to{opacity:1}}
-      @keyframes tabOut{from{opacity:1}to{opacity:0}}
-      @media(prefers-reduced-motion:reduce){html.tab-leaving::before,html.tab-arriving::before,html.tab-reveal::before,html.tab-leaving::after,html.tab-arriving::after,html.tab-reveal::after{display:none}}
-      /* lehký režim (slabší PC): přechod zůstává, jen kratší a bez zbytečných efektů */
-      html.lite{--tab-veil:.94}
-      html.lite.tab-leaving::before,html.lite.tab-arriving::before,html.lite.tab-reveal::before{backdrop-filter:none;-webkit-backdrop-filter:none}
-      html.lite.tab-leaving::before,html.lite.tab-leaving::after{animation-duration:.1s}
-      html.lite.tab-reveal::before,html.lite.tab-reveal::after{animation-duration:.2s}
-
       /* ── AKCENT PODLE STRÁNKY (--sec = barva aktuální sekce) ── */
       body{--sec:var(--oxblood-bright);--sec-glow:var(--oxblood-glow)}
       ${ACCENT_CSS}
@@ -275,7 +247,6 @@ const PAGE_TRANSITION_CSS = `
 
 function baseStyles() {
   return `
-    <script>(function(){try{var d=document.documentElement,raw=sessionStorage.getItem('tabNav');if(!raw)return;sessionStorage.removeItem('tabNav');var o=JSON.parse(raw);if(!o||Date.now()-o.t>8000)return;if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)return;if(localStorage.getItem('tabAnim')==='off')return;if(o.h!=null&&o.h!=='')d.style.setProperty('--tab-h',o.h);d.classList.add('tab-arriving');var t0=Date.now();function go(){setTimeout(function(){d.classList.remove('tab-arriving');d.classList.add('tab-reveal');setTimeout(function(){d.classList.remove('tab-reveal');},420);},Math.max(0,240-(Date.now()-t0)));}if(document.readyState!=='loading')go();else document.addEventListener('DOMContentLoaded',go,{once:true});setTimeout(function(){d.classList.remove('tab-arriving');},5000);}catch(e){}})();</script>
     <link rel="icon" type="image/png" href="/logo.png">
     <link rel="apple-touch-icon" href="/logo.png">
     <link rel="manifest" href="/manifest.webmanifest">

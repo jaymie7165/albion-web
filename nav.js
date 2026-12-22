@@ -739,37 +739,6 @@ function renderNav(req, active) {
         if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',run); else run();
       })();
 
-      // Přechod mezi záložkami („Změna záložek“): odchod zde, příchod řeší skript v <head> (styles.js).
-      // Vypíná se při prefers-reduced-motion a přes localStorage.tabAnim = 'off' (v lehkém režimu zůstává, je levný).
-      (function tabChange(){
-        var d=document.documentElement;
-        function enabled(){
-          try{
-            if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
-            if(localStorage.getItem('tabAnim')==='off') return false;
-          }catch(e){}
-          return true;
-        }
-        window.addEventListener('pageshow',function(e){ if(e.persisted) d.classList.remove('tab-leaving','tab-arriving','tab-reveal'); });
-        document.addEventListener('click',function(e){
-          if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey) return;
-          var a=e.target.closest&&e.target.closest('a[href]'); if(!a) return;
-          var href=a.getAttribute('href');
-          if(!href||href.charAt(0)==='#'||href.indexOf('javascript:')===0||a.target==='_blank'||a.hasAttribute('download')) return;
-          var url; try{url=new URL(href,location.href);}catch(err){return;}
-          if(url.origin!==location.origin) return;
-          if(url.pathname===location.pathname&&url.search===location.search) return;     // jen kotva / tatáž stránka
-          if(/^\\/(logout|auth\\/|api\\/)/.test(url.pathname)||/-uploads\\//.test(url.pathname)) return;
-          if(!enabled()) return;
-          e.preventDefault();
-          var hue=a.getAttribute('data-hue')||'';
-          try{ sessionStorage.setItem('tabNav',JSON.stringify({t:Date.now(),h:hue})); }catch(err){}
-          if(hue!=='') d.style.setProperty('--tab-h',hue);
-          d.classList.add('tab-leaving');
-          setTimeout(function(){ location.href=url.href; },170);
-          setTimeout(function(){ d.classList.remove('tab-leaving'); },6000);       // pojistka, kdyby navigace selhala
-        },false);
-      })();
 
       (function darkchat(){
         const bubble = document.getElementById('dcBubble');
