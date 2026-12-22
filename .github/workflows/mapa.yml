@@ -1,0 +1,26 @@
+name: Mapa
+on:
+  workflow_dispatch:
+  push:
+    paths: [mapa.jpg, .github/workflows/mapa.yml]
+permissions:
+  contents: write
+jobs:
+  dlazdice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm i --no-save sharp
+      - shell: bash
+        run: |
+          node tools/make-tiles.js mapa.jpg --upscale 1 2>&1 | tee vystup.txt
+          ! grep -q POZOR vystup.txt
+      - run: |
+          git config user.name "mapa-bot"
+          git config user.email "mapa-bot@users.noreply.github.com"
+          git add -A public/maps/tiles
+          git commit -m "Nove dlazdice mapy"
+          git push
