@@ -15,7 +15,9 @@ const { escapeHtml } = require('./utils');
 
 const ICONS = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>',
-  sklad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="10" width="4" height="10"/><rect x="10" y="5" width="4" height="15"/><rect x="17" y="13" width="4" height="7"/></svg>',
+  sklad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12L4 7.5M12 12v9"/></svg>',
+  firma: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M7 3v7M5 3v4.5a2 2 0 004 0V3M7 10v11"/><path d="M17 21V3c-2.2 1.2-3.5 3.6-3.5 7 0 2 1.1 3 3.5 3"/></svg>',
+  odvod: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20.5h18"/></svg>',
   weed: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2C9 6 8 9 8 12a4 4 0 0 0 8 0c0-3-1-6-4-10Z"/><path d="M12 12v10"/></svg>',
   timer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2"/><path d="M9 2h6"/></svg>',
   garaz: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 13l2-6h14l2 6"/><rect x="2" y="13" width="20" height="6" rx="1"/><circle cx="7" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/></svg>',
@@ -89,6 +91,22 @@ const OBSIDIAN_JS = `
   })();
 `;
 
+const { PAGE_HUES, SECTION_HUES } = require('./styles');
+const fs = require('fs');
+const path = require('path');
+// Volitelný obrázek do hlavičky stránky: public/heroes/<id stránky>.jpg (např. sklad.jpg). Když neexistuje, použije se výchozí.
+const heroCache = new Map();
+function heroFor(pageId) {
+  if (!pageId || !/^[a-z0-9-]+$/.test(pageId)) return '';
+  const c = heroCache.get(pageId);
+  if (c && Date.now() - c.t < 60000) return c.v;
+  let v = '';
+  try { if (fs.existsSync(path.join(__dirname, 'public', 'heroes', pageId + '.jpg'))) v = '/heroes/' + pageId + '.jpg'; } catch (e) { /* ignorováno */ }
+  heroCache.set(pageId, { t: Date.now(), v });
+  return v;
+}
+const hueOf = (pageId, groupId) => { const h = PAGE_HUES[pageId] != null ? PAGE_HUES[pageId] : SECTION_HUES[groupId]; return h == null ? '' : h; };
+
 function renderNav(req, active) {
   const ic = req.session.icName;
   const accessLevel = req.session.accessLevel || 3;
@@ -120,8 +138,8 @@ function renderNav(req, active) {
     {
       id: 'finance', label: 'Finance',
       links: [
-        { id: 'firma', label: 'Leopolds', href: '/firma', icon: ICONS.sklad },
-        { id: 'odvod', label: 'Odvod', href: '/odvod', icon: ICONS.sklad },
+        { id: 'firma', label: 'Leopolds', href: '/firma', icon: ICONS.firma },
+        { id: 'odvod', label: 'Odvod', href: '/odvod', icon: ICONS.odvod },
         can('blackbook') && { id: 'blackbook', label: 'Blackbook', href: '/blackbook', icon: ICONS.blackbook },
         can('profit-centrum') && { id: 'profit-centrum', label: 'Profit centrum', href: '/profit-centrum', icon: ICONS.profit },
         !isStaff && { id: 'sklad', label: 'Reserve Fund', href: '/sklad', icon: ICONS.reserve },
@@ -180,16 +198,16 @@ function renderNav(req, active) {
 
   const sidebarInner = GROUPS.map(g => `
         <div class="sb-eyebrow">${g.label}</div>
-        ${g.links.map(l => `<a href="${l.href}" class="sb-link${l.id === active ? ' active' : ''}">${l.icon}<span>${l.label}</span></a>`).join('')}
+        ${g.links.map(l => `<a href="${l.href}" class="sb-link${l.id === active ? ' active' : ''}" data-hue="${hueOf(l.id, g.id)}">${l.icon}<span>${l.label}</span></a>`).join('')}
       `).join('');
 
-  const mobileDrawerHtml = GROUPS.map(g => `<div class="md-group-label">${g.label}</div>${g.links.map(l => `<a href="${l.href}" class="${l.id === active ? 'active' : ''}">${l.label}</a>`).join('')}`).join('');
+  const mobileDrawerHtml = GROUPS.map(g => `<div class="md-group-label">${g.label}</div>${g.links.map(l => `<a href="${l.href}" class="${l.id === active ? 'active' : ''}" data-hue="${hueOf(l.id, g.id)}">${l.label}</a>`).join('')}`).join('');
 
   const obsidianBlock = ''; // vzhled Obsidianu řeší styles.js
   const obsidianScript = isLegal ? '' : `<script>${OBSIDIAN_JS}</script>`;
   return `
     ${obsidianBlock}
-    <div class="app-sidebar" id="appSidebar" data-page="${escapeHtml(String(active || ''))}" data-section="${escapeHtml(activeGroupId)}">
+    <div class="app-sidebar" id="appSidebar" data-page="${escapeHtml(String(active || ''))}" data-section="${escapeHtml(activeGroupId)}" data-hero="${heroFor(String(active || ''))}">
       <a href="/home" class="sb-brand">
         <img src="/logo.png" alt="Caledonia">
         <div class="sb-brand-name">CALEDONIA</div>
@@ -709,19 +727,48 @@ function renderNav(req, active) {
         modal.addEventListener('click',(e)=>{ if(e.target===modal) closeGlobalSearch(); });
       })();
 
-      // Plynulé přechody řeší CSS (View Transitions, viz styles.js). Starý lehký fade
-      // zůstává jen jako záloha pro prohlížeče bez podpory (např. Firefox).
-      (function pageTransition(){
-        if ('onpagereveal' in window) return;
-        document.addEventListener('click',(e)=>{
-          const a=e.target.closest('a[href]'); if(!a)return;
-          const href=a.getAttribute('href');
-          if(!href||href.startsWith('#')||href.startsWith('javascript:')||a.target==='_blank'||e.metaKey||e.ctrlKey||e.shiftKey)return;
-          if(a.hasAttribute('download'))return;
-          let url; try{url=new URL(href,location.href);}catch(err){return;}
-          if(url.origin!==location.origin)return;
-          e.preventDefault(); document.body.style.opacity='0.4'; setTimeout(()=>{location.href=url.href;},120);
-        });
+      // Hlavička stránky: ikona aktivní záložky před nadpisem + volitelný obrázek stránky
+      (function pageChrome(){
+        var sb=document.getElementById('appSidebar');
+        if(sb&&sb.getAttribute('data-page')) document.body.setAttribute('data-page',sb.getAttribute('data-page'));
+        if(sb&&sb.getAttribute('data-hero')) document.body.style.setProperty('--page-hero',"url('"+sb.getAttribute('data-hero')+"')");
+        function run(){
+          var t=document.querySelector('.page-title'), ic=document.querySelector('.app-sidebar .sb-link.active svg');
+          if(t&&ic&&!t.querySelector('.pt-ic')){ var s=document.createElement('span'); s.className='pt-ic'; s.innerHTML=ic.outerHTML; t.insertBefore(s,t.firstChild); }
+        }
+        if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',run); else run();
+      })();
+
+      // Přechod mezi záložkami („Změna záložek“): odchod zde, příchod řeší skript v <head> (styles.js).
+      // Vypíná se při prefers-reduced-motion a přes localStorage.tabAnim = 'off' (v lehkém režimu zůstává, je levný).
+      (function tabChange(){
+        var d=document.documentElement;
+        function enabled(){
+          try{
+            if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+            if(localStorage.getItem('tabAnim')==='off') return false;
+          }catch(e){}
+          return true;
+        }
+        window.addEventListener('pageshow',function(e){ if(e.persisted) d.classList.remove('tab-leaving','tab-arriving','tab-reveal'); });
+        document.addEventListener('click',function(e){
+          if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey) return;
+          var a=e.target.closest&&e.target.closest('a[href]'); if(!a) return;
+          var href=a.getAttribute('href');
+          if(!href||href.charAt(0)==='#'||href.indexOf('javascript:')===0||a.target==='_blank'||a.hasAttribute('download')) return;
+          var url; try{url=new URL(href,location.href);}catch(err){return;}
+          if(url.origin!==location.origin) return;
+          if(url.pathname===location.pathname&&url.search===location.search) return;     // jen kotva / tatáž stránka
+          if(/^\\/(logout|auth\\/|api\\/)/.test(url.pathname)||/-uploads\\//.test(url.pathname)) return;
+          if(!enabled()) return;
+          e.preventDefault();
+          var hue=a.getAttribute('data-hue')||'';
+          try{ sessionStorage.setItem('tabNav',JSON.stringify({t:Date.now(),h:hue})); }catch(err){}
+          if(hue!=='') d.style.setProperty('--tab-h',hue);
+          d.classList.add('tab-leaving');
+          setTimeout(function(){ location.href=url.href; },170);
+          setTimeout(function(){ d.classList.remove('tab-leaving'); },6000);       // pojistka, kdyby navigace selhala
+        },false);
       })();
 
       (function darkchat(){
