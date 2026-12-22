@@ -49,9 +49,7 @@ function renderWhiteboard(req) {
     .wb-tabs{display:flex;gap:0.4rem;margin-bottom:0.8rem}
     .wb-tabs .wb-btn.on{background:var(--oxblood,#444);border-color:var(--oxblood-bright,#aaa);color:var(--ivory,#fff)}
     .wb-top[hidden],.wb-wrap[hidden],.wb-map[hidden]{display:none}
-    .wb-map iframe{width:100%;height:calc(100vh - 250px);min-height:480px;border:1px solid var(--border-brass,#555);border-radius:12px;background:#0d1017;display:block}
     .wb-map p{font-family:var(--font-mono,monospace);font-size:0.68rem;color:var(--ivory-faint,#888);margin-top:0.5rem}
-    .wb-map a{color:var(--ivory-dim,#bbb)}
   </style>
   </head><body>
   ${renderNav(req, 'whiteboard')}
@@ -92,8 +90,8 @@ function renderWhiteboard(req) {
       </div>
     </div>
     <div class="wb-map" id="wb-map" hidden>
-      <iframe id="wb-mapframe" title="3D mapa GTA 5" data-src="https://electron-services.com/cs/tools/gta-5-map" allow="fullscreen" allowfullscreen></iframe>
-      <p>Zdroj mapy: <a href="https://electron-services.com/cs/tools/gta-5-map" target="_blank" rel="noopener">Electron Services</a> (odkaz otevře mapu v novém okně). Na tabuli ji dostaneš snímkem obrazovky a Ctrl+V.</p>
+      <button class="wb-btn primary" id="wb-mapopen" type="button">Otevřít 3D mapu</button>
+      <p>Mapa od Electron Services se otevře v samostatném okně. Snímek výřezu (Win+Shift+S) vložíš na tabuli přes Ctrl+V.</p>
     </div>
     <input type="file" id="wb-file" accept="image/*" style="display:none">
   </main>
@@ -101,17 +99,21 @@ function renderWhiteboard(req) {
   <script src="/js/whiteboard.js"></script>
   <script>
   (function () {
-    var map = document.getElementById('wb-map'), frame = document.getElementById('wb-mapframe');
+    var map = document.getElementById('wb-map');
     function show(tab) {
       var isMap = tab === 'mapa';
       map.hidden = !isMap;
       document.querySelector('.wb-top').hidden = isMap;
       document.querySelector('.wb-wrap').hidden = isMap;
       [].forEach.call(document.querySelectorAll('[data-tab]'), function (b) { b.classList.toggle('on', b.getAttribute('data-tab') === tab); });
-      if (isMap && !frame.getAttribute('src')) frame.src = frame.getAttribute('data-src');
       history.replaceState(null, '', isMap ? '#mapa' : location.pathname + location.search);
     }
     [].forEach.call(document.querySelectorAll('[data-tab]'), function (b) { b.addEventListener('click', function () { show(b.getAttribute('data-tab')); }); });
+    document.getElementById('wb-mapopen').addEventListener('click', function () {
+      var w = Math.round(screen.availWidth / 2), h = screen.availHeight;
+      var win = window.open('https://electron-services.com/cs/tools/gta-5-map', 'wb_mapa', 'popup,width=' + w + ',height=' + h + ',left=' + w + ',top=0');
+      if (win) win.focus();
+    });
     // na záložce s mapou nesmí klávesy (Del, Ctrl+Z…) měnit skrytou tabuli
     window.addEventListener('keydown', function (e) { if (!map.hidden) e.stopPropagation(); }, true);
     // vložení snímku přepne zpět na tabuli
