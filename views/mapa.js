@@ -18,6 +18,7 @@ var CAL = { s: 0.2064, bx: 829.12, by: 1739.58, approx: true, anchors: [] };
 var DATA = { pins: [], shapes: [] };
 var NEM = [];
 var map, overlay, pinLayer, shapeLayer, tmpLayer, calLayer;
+var TILES = null;      // meta dlaždic (public/maps/tiles/meta.json) — když existuje, mapa se skládá z dlaždic
 var tool = null, tmp = null, editMove = false, pendingRef = null, calib = null;
 var hiddenCats = {}, showShapes = true, search = '';
 var CAT = {
@@ -47,8 +48,12 @@ function h(tag, attrs, kids) {
 }
 function toast(m, err) { if (window.showToast) window.showToast(m, !!err); }
 function fmtG(n) { return Math.round(n).toLocaleString('cs-CZ'); }
-function toLL(x, y) { return L.latLng(H - y, x); }
-function fromLL(ll) { return { x: ll.lng, y: H - ll.lat }; }
+// Souřadnicový prostor mapy = „jednotky“ (výchozí 1896×2576), nezávislý na skutečném rozlišení obrázku/dlaždic.
+// Osa Y míří dolů (lat = −y), takže řádky dlaždic odpovídají Leafletu a body/kalibrace zůstávají platné i po výměně mapy za ostřejší.
+function toLL(x, y) { return L.latLng(-y, x); }
+function fromLL(ll) { return { x: ll.lng, y: -ll.lat }; }
+function bounds() { return L.latLngBounds([-H, 0], [0, W]); }
+function focusZoom() { return Math.min(map.getMaxZoom(), map.getBoundsZoom(bounds()) + 2); }
 function px2g(x, y) { return { x: (x - CAL.bx) / CAL.s, y: (CAL.by - y) / CAL.s }; }
 function g2px(gx, gy) { return { x: CAL.s * gx + CAL.bx, y: CAL.by - CAL.s * gy }; }
 function canEdit(it) { return CFG.level === 1 || it.pridal === CFG.me; }
@@ -216,12 +221,12 @@ function renderBanner() {
 function renderAll() { renderMap(); renderPanel(); renderList(); renderBanner(); }
 
 function focusPin(p) {
-  map.flyTo(toLL(p.x, p.y), Math.max(map.getZoom(), 0.5), { duration: 0.6 });
+  map.flyTo(toLL(p.x, p.y), Math.max(map.getZoom(), focusZoom()), { duration: 0.6 });
   var m = markers[p.id]; if (m) setTimeout(function () { m.openPopup(); }, 650);
 }
 function focusShape(s) {
   var c = s.typ === 'circle' ? toLL(s.body[0][0], s.body[0][1]) : L.latLngBounds(s.body.map(function (q) { return toLL(q[0], q[1]); })).getCenter();
-  map.flyTo(c, Math.max(map.getZoom(), 0), { duration: 0.6 });
+  map.flyTo(c, Math.max(map.getZoom(), focusZoom() - 1), { duration: 0.6 });
 }
 
 // ── FORMULÁŘE ─────────────────────────────────────────────────────────────────
@@ -430,7 +435,7 @@ function goto(gx, gy) {
   if (p.x < 0 || p.y < 0 || p.x > W || p.y > H) { toast('Souřadnice leží mimo mapu', true); return; }
   tmpLayer.clearLayers();
   L.marker(toLL(p.x, p.y), { icon: L.divIcon({ className: 'mp-ic', html: '<div class="mp-find"></div>', iconSize: [26, 26], iconAnchor: [13, 13] }) }).addTo(tmpLayer);
-  map.flyTo(toLL(p.x, p.y), Math.max(map.getZoom(), 1), { duration: 0.7 });
+  map.flyTo(toLL(p.x, p.y), Math.max(map.getZoom(), focusZoom()), { duration: 0.7 });
   setTimeout(function () { if (!tool) tmpLayer.clearLayers(); }, 6000);
 }
 function applyTint(t) {
@@ -439,9 +444,24 @@ function applyTint(t) {
   try { localStorage.setItem('mapTint', t || 'none'); } catch (e) { /* ignorováno */ }
 }
 function initMap() {
-  map = L.map('map', { crs: L.CRS.Simple, minZoom: -4, maxZoom: 3, zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 110, attributionControl: false, zoomControl: false });
-  var b = L.latLngBounds([0, 0], [H, W]);
-  overlay = L.imageOverlay(IMG_URL, b, { className: 'mp-img' }).addTo(map);
+  // Dlaždice: 1 jednotka mapy = K pixelů na zoomu 0; při maxZoom dlaždic je obrázek zobrazen 1:1.
+  var crs = L.CRS.Simple, maxZ = 2;
+  if (TILES) {
+    var K = TILES.w / (W * Math.pow(2, TILES.maxZoom));
+    crs = L.Util.extend({}, L.CRS.Simple, { transformation: new L.Transformation(K, 0, -K, 0) });
+    maxZ = TILES.maxZoom + 1;
+  }
+  // zoomSnap 1 = zastavuje jen na celých úrovních, kde je mapa nejostřejší (zlomkové zoomy by dlaždice roztahovaly)
+  map = L.map('map', { crs: crs, minZoom: -10, maxZoom: maxZ, zoomSnap: 1, zoomDelta: 1, wheelPxPerZoomLevel: 120, wheelDebounceTime: 40, attributionControl: false, zoomControl: false });
+  var b = bounds();
+  if (TILES) {
+    overlay = L.tileLayer('/maps/tiles/{z}/{y}/{x}.' + (TILES.ext || 'jpg'), {
+      tileSize: TILES.tile || 256, minNativeZoom: 0, maxNativeZoom: TILES.maxZoom, noWrap: true, bounds: b,
+      className: 'mp-img', keepBuffer: 3, updateWhenZooming: false
+    }).addTo(map);
+  } else {
+    overlay = L.imageOverlay(IMG_URL, b, { className: 'mp-img' }).addTo(map);
+  }
   map.fitBounds(b);
   map.setMinZoom(map.getZoom() - 1);
   map.setMaxBounds(b.pad(0.4));
@@ -449,7 +469,7 @@ function initMap() {
   shapeLayer = L.layerGroup().addTo(map); pinLayer = L.layerGroup().addTo(map); tmpLayer = L.layerGroup().addTo(map); calLayer = L.layerGroup().addTo(map);
   map.on('click', onMapClick); map.on('mousemove', onMapMove); map.on('dblclick', onMapDbl);
   document.addEventListener('keydown', onKey);
-  window.GtaMap = { map: map, fitCalibration: fitCalibration, px2g: px2g, g2px: g2px, toLL: toLL, fromLL: fromLL, state: function () { return { CAL: CAL, DATA: DATA, tool: tool, W: W, H: H }; } };
+  window.GtaMap = { map: map, tiles: function () { return TILES; }, fitCalibration: fitCalibration, px2g: px2g, g2px: g2px, toLL: toLL, fromLL: fromLL, state: function () { return { CAL: CAL, DATA: DATA, tool: tool, W: W, H: H }; } };
 }
 function bindUi() {
   document.querySelectorAll('.mp-tool').forEach(function (b) { b.addEventListener('click', function () {
@@ -461,7 +481,7 @@ function bindUi() {
   $('mp-search').addEventListener('input', function () { search = this.value.trim().toLowerCase(); renderMap(); renderList(); });
   $('mp-move').addEventListener('change', function () { editMove = this.checked; renderMap(); });
   $('mp-tint').addEventListener('change', function () { applyTint(this.value); });
-  $('mp-reset').addEventListener('click', function () { map.fitBounds(L.latLngBounds([0, 0], [H, W])); });
+  $('mp-reset').addEventListener('click', function () { map.fitBounds(bounds()); });
   $('mp-go-btn').addEventListener('click', function () {
     var x = parseFloat($('mp-gx').value), y = parseFloat($('mp-gy').value);
     if (!isFinite(x) || !isFinite(y)) { toast('Zadej X a Y', true); return; } goto(x, y);
@@ -483,19 +503,27 @@ function handleQuery() {
   var gx = parseFloat(q.get('gx')), gy = parseFloat(q.get('gy'));
   if (isFinite(gx) && isFinite(gy)) goto(gx, gy);
 }
+function ready() {
+  initMap(); bindUi();
+  Promise.all([loadNem(), load()]).then(function () {
+    handleQuery();
+    var es = window.evtSource || new EventSource('/api/events'), t = null;
+    es.addEventListener('mapUpdate', function () { clearTimeout(t); t = setTimeout(load, 500); });
+  });
+}
 function start() {
-  var img = new Image();
-  img.onload = function () {
-    W = img.naturalWidth || W; H = img.naturalHeight || H;
-    initMap(); bindUi();
-    Promise.all([loadNem(), load()]).then(function () {
-      handleQuery();
-      var es = window.evtSource || new EventSource('/api/events'), t = null;
-      es.addEventListener('mapUpdate', function () { clearTimeout(t); t = setTimeout(load, 500); });
+  // 1) dlaždice (ostré při přiblížení), 2) záloha: jeden obrázek public/maps/gta5.jpg
+  fetch('/maps/tiles/meta.json', { cache: 'no-cache' })
+    .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+    .then(function (meta) {
+      if (meta && meta.w > 0 && meta.h > 0 && meta.baseW > 0 && meta.baseH > 0 && isFinite(meta.maxZoom)) {
+        TILES = meta; W = meta.baseW; H = meta.baseH; ready(); return;
+      }
+      var img = new Image();
+      img.onload = function () { W = img.naturalWidth || W; H = img.naturalHeight || H; ready(); };
+      img.onerror = function () { $('map').textContent = 'Obrázek mapy se nenačetl (public/maps/gta5.jpg nebo public/maps/tiles).'; };
+      img.src = IMG_URL;
     });
-  };
-  img.onerror = function () { $('map').textContent = 'Obrázek mapy se nenačetl (public/maps/gta5.jpg).'; };
-  img.src = IMG_URL;
 }
 start();
 })();
@@ -510,10 +538,14 @@ function renderMapa(req) {
   ${baseStyles()}
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
   <style>
+    body .page-header{min-height:112px;padding:1.3rem 2rem;margin-bottom:1rem}
+    body .pt-ic{width:46px;height:46px}
+    body .page-title{font-size:2.4rem}
+    body .mp-leg{text-transform:none;letter-spacing:0;font-size:1rem}
     .mp-banner{margin:0 0 1rem;padding:0.7rem 1rem;border:1px solid #E3B04B;color:#E3B04B;font-size:0.86rem;line-height:1.5}
-    .mp-wrap{display:grid;grid-template-columns:330px 1fr;gap:1rem;height:calc(100vh - 235px);min-height:560px}
+    .mp-wrap{display:grid;grid-template-columns:330px 1fr;gap:1rem;height:calc(100vh - 290px);min-height:560px}
     .mp-panel{background:var(--panel2);border:1px solid var(--border);overflow-y:auto;padding:1rem;display:flex;flex-direction:column;gap:1rem}
-    .mp-sec-t{font-family:var(--font-label);font-size:0.72rem;letter-spacing:0.08em;text-transform:uppercase;color:var(--sec,var(--oxblood-bright));margin-bottom:0.5rem}
+    .mp-sec-t{font-family:var(--font-label);font-size:0.8rem;letter-spacing:0.08em;text-transform:uppercase;color:var(--sec,var(--oxblood-bright));margin-bottom:0.5rem}
     .mp-panel input[type=text],.mp-panel input[type=number],.mp-panel select{width:100%}
     .mp-legend{display:flex;flex-direction:column;gap:0.25rem}
     .mp-leg{display:flex;align-items:center;gap:0.5rem;font-size:0.84rem;color:var(--ivory-dim);cursor:pointer}

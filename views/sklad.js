@@ -134,8 +134,20 @@ const SK_CHART_JS = `
 })();
 `;
 
+// Ikony do statistik v hlavičce (jednoduché linkové SVG)
+const SK_IC = {
+  usd: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M14.5 9.2c-.5-.8-1.4-1.2-2.5-1.2-1.4 0-2.5.8-2.5 1.9 0 2.6 5 1.3 5 3.9 0 1.1-1.1 2-2.5 2-1.2 0-2.1-.5-2.6-1.3M12 6.5V8m0 8v1.5"/></svg>',
+  pesos: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M9 17V7h3.2a2.6 2.6 0 010 5.2H9M7.5 10h6.5M7.5 12.2h6.5"/></svg>',
+  weed: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 21V11m0 0c0-4 2-6.5 6-7-.2 4-2 6.5-6 7zm0 0c0-4-2-6.5-6-7 .2 4 2 6.5 6 7zm0 5c0-3-1.5-4.5-4.5-5 .2 3 1.5 4.5 4.5 5zm0 0c0-3 1.5-4.5 4.5-5-.2 3-1.5 4.5-4.5 5z"/></svg>',
+  drogy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 3h6M10 3v6l-5 9a2 2 0 001.8 3h10.4a2 2 0 001.8-3l-5-9V3M7.5 15h9"/></svg>',
+  chemky: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 3h8v3l-1 1v3.5l3.8 6.8a2 2 0 01-1.7 3H6.9a2 2 0 01-1.7-3L9 10.5V7L8 6V3z"/></svg>',
+  hodnota: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 17l5-5 4 4 8-9M15 7h5v5"/></svg>',
+};
+
 function renderDashboard(req, data) {
   const { zbrane, weed, drogy, chemky, ucet, recentUcet, cenik, katalog } = data;
+  const cnt = {};
+  [['zbrane', zbrane], ['weed', weed], ['drogy', drogy], ['chemky', chemky]].forEach(([k, o]) => { cnt[k] = Object.values(o || {}).filter((q) => Number(q) > 0).length; });
   const PRAHY = Object.assign({ zbrane: 5, weed: 20, drogy: 10, chemky: 10 }, data.prahy || {});
   const icName = req.session.icName;
   const accessLevel = req.session.accessLevel || 3;
@@ -246,7 +258,7 @@ function renderDashboard(req, data) {
     .sk-soldout[open] summary{color:var(--ivory-dim)}
 
     /* ── GRAF VÝVOJE ZÁSOB ── */
-    .sk-chart{margin:0 0 2rem}
+    .sk-chart{margin:2.4rem 0 0}
     .sk-chart-head{display:flex;flex-wrap:wrap;align-items:center;gap:0.8rem 1.2rem;margin-bottom:1rem}
     .sk-chart-title{font-family:var(--font-display);font-size:1.3rem;font-weight:600;color:var(--ivory);margin-right:auto}
     .sk-chart-ctrl{display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center}
@@ -486,70 +498,55 @@ function renderDashboard(req, data) {
   ${renderNav(req, 'sklad')}
   <main>
 
-    <div class="sklad-opener">
-      <div>
-        <div class="sklad-opener-tag">Centrální sklad organizace</div>
-        <h1>Vítej, ${icName}</h1>
-        <p>${memberOnly ? 'Zde najdeš svůj týdenní Reserve Fund a aktuální ceník organizace.' : 'Eviduj pohyb zbraní, weedu, drog, chemikálií, financí a směn. Každý zápis se ihned promítne do tabulky a odešle na Discord.'}</p>
+    <div class="page-header sk-hero">
+      <div class="sk-hero-main">
+        <div class="page-label">Centrální sklad organizace</div>
+        <h1 class="page-title">Sklad</h1>
+        <p class="page-sub">Vítej, ${icName}. ${memberOnly ? 'Zde najdeš svůj týdenní Reserve Fund a aktuální ceník organizace.' : 'Eviduj pohyb zbraní, weedu, drog, chemikálií, financí a směn — každý zápis se ihned promítne do tabulky a odešle na Discord.'}</p>
+        <div class="sk-clock-row"><span class="sklad-clock" id="live-clock">--:--:--</span><span class="sklad-clock-date" id="live-date"></span></div>
       </div>
-      <div style="text-align:right;flex-shrink:0">
-        <div class="sklad-clock" id="live-clock">--:--:--</div>
-        <div class="sklad-clock-date" id="live-date"></div>
-      </div>
+      ${!memberOnly ? `
+      <div class="sk-stats" id="tallyStrip">
+        <div class="tally-cell">
+          <div class="tally-cell-ic">${SK_IC.usd}</div>
+          <div class="tally-cell-label">Zůstatek SAD</div>
+          <div class="tally-cell-val" id="tally-usd">$${ucet.usd.toLocaleString('cs-CZ')}</div>
+        </div>
+        <div class="tally-cell">
+          <div class="tally-cell-ic">${SK_IC.pesos}</div>
+          <div class="tally-cell-label">Pesos</div>
+          <div class="tally-cell-val" id="tally-pesos">₱${ucet.pesos.toLocaleString('cs-CZ')}</div>
+        </div>
+        <div class="tally-cell">
+          <div class="tally-cell-ic">${SK_IC.hodnota}</div>
+          <div class="tally-cell-label">Hodnota weedu</div>
+          <div class="tally-cell-val" id="tally-weed-value">$${totalValue.toLocaleString('cs-CZ')}</div>
+        </div>
+        <div class="tally-cell">
+          <div class="tally-cell-ic">${SK_IC.weed}</div>
+          <div class="tally-cell-label">Weed</div>
+          <div class="tally-cell-val" id="tally-weed">${totalWeedSacky} sáčků</div>
+        </div>
+        <div class="tally-cell">
+          <div class="tally-cell-ic">${SK_IC.drogy}</div>
+          <div class="tally-cell-label">Drogy</div>
+          <div class="tally-cell-val" id="tally-drogy">${totalDrogySacky} sáčků</div>
+        </div>
+        <div class="tally-cell">
+          <div class="tally-cell-ic">${SK_IC.chemky}</div>
+          <div class="tally-cell-label">Chemikálie</div>
+          <div class="tally-cell-val" id="tally-chemky">${Object.values(chemky||{}).filter(q=>q>0).reduce((a,b)=>a+b,0)} ks</div>
+        </div>
+      </div>` : ''}
     </div>
 
     ${!memberOnly ? `
-    <!-- Tally strip -->
-    <div class="tally-strip" id="tallyStrip">
-      <div class="tally-cell">
-        <div class="tally-cell-label">Zůstatek SAD</div>
-        <div class="tally-cell-val" style="color:var(--brass-bright)" id="tally-usd">$${ucet.usd.toLocaleString('cs-CZ')}</div>
-      </div>
-      <div class="tally-cell">
-        <div class="tally-cell-label">Pesos</div>
-        <div class="tally-cell-val" id="tally-pesos">₱${ucet.pesos.toLocaleString('cs-CZ')}</div>
-      </div>
-      <div class="tally-cell">
-        <div class="tally-cell-label">Weed</div>
-        <div class="tally-cell-val" id="tally-weed" style="color:#8AAE5E">${totalWeedSacky} sáčků</div>
-      </div>
-      <div class="tally-cell">
-        <div class="tally-cell-label">Drogy</div>
-        <div class="tally-cell-val" id="tally-drogy" style="color:var(--oxblood-bright)">${totalDrogySacky} sáčků</div>
-      </div>
-      <div class="tally-cell">
-        <div class="tally-cell-label">Chemikálie</div>
-        <div class="tally-cell-val" id="tally-chemky" style="color:#6FA8C9">${Object.values(chemky||{}).filter(q=>q>0).reduce((a,b)=>a+b,0)} ks</div>
-      </div>
-      <div class="tally-cell">
-        <div class="tally-cell-label">Hodnota weedu</div>
-        <div class="tally-cell-val" id="tally-weed-value" style="color:var(--brass)">$${totalValue.toLocaleString('cs-CZ')}</div>
-      </div>
-    </div>
-
-    <div style="font-family:var(--font-mono);font-size:0.72rem;color:var(--ivory-dim);margin:-1.4rem 0 2rem;padding:0.8rem 1.1rem;border:1px solid var(--border-brass);background:var(--brass-faint)">
+    <div class="sk-unitnote">
       <strong style="color:var(--brass-bright)">Jednotky skladu:</strong> Weed a drogy se do skladu zapisují přímo v <strong>sáčcích</strong> — ceny (výroba/prodej) jsou stanovené za 1 sáček.
       &ensp;·&ensp; Weed: <strong style="color:#8AAE5E" id="unit-summary-weed">${totalWeedSacky} sáčků</strong>
       &ensp;·&ensp; Drogy: <strong style="color:var(--oxblood-bright)" id="unit-summary-drogy">${totalDrogySacky} sáčků</strong>
     </div>
 
-    <!-- ── GRAF VÝVOJE ZÁSOB ── -->
-    <div class="panel-card sk-chart" id="skChart">
-      <div class="sk-chart-head">
-        <div class="sk-chart-title">Vývoj zásob</div>
-        <div class="sk-seg" id="skChartSec" role="group" aria-label="Sekce">
-          <button type="button" data-sec="weed" class="active">Weed</button><button type="button" data-sec="drogy">Drogy</button><button type="button" data-sec="chemky">Chemky</button><button type="button" data-sec="zbrane">Zbraně</button>
-        </div>
-        <div class="sk-chart-ctrl">
-          <select id="skChartItem" aria-label="Položka"><option value="">Celkem</option></select>
-          <div class="sk-seg" id="skChartRange" role="group" aria-label="Období">
-            <button type="button" data-days="7">7 dní</button><button type="button" data-days="30" class="active">30 dní</button><button type="button" data-days="90">90 dní</button>
-          </div>
-        </div>
-      </div>
-      <div class="sk-chart-body" id="skChartBody"><div class="ledger-loading">Načítám historii…</div></div>
-      <div class="sk-chart-foot" id="skChartFoot"></div>
-    </div>
     ` : ''}
 
     <!-- ── TAB SHELL ── -->
@@ -572,6 +569,7 @@ function renderDashboard(req, data) {
               <div class="sklad-sidebar-label">${s.label}</div>
               <div class="sklad-sidebar-sub">${s.sub}</div>
             </div>
+            ${cnt[s.id] != null ? `<span class="sklad-sidebar-count" id="cnt-${s.id}">${cnt[s.id]}</span>` : ''}
           </div>`).join('')}
         ${sekceMetaSecondaryVisible.length ? `
         <div class="sklad-sidebar-more-toggle" id="skladMoreToggle" onclick="skladToggleMore()">
@@ -586,6 +584,7 @@ function renderDashboard(req, data) {
               <div class="sklad-sidebar-label">${s.label}</div>
               <div class="sklad-sidebar-sub">${s.sub}</div>
             </div>
+            ${cnt[s.id] != null ? `<span class="sklad-sidebar-count" id="cnt-${s.id}">${cnt[s.id]}</span>` : ''}
           </div>`).join('')}
         </div>` : ''}
         `}
@@ -691,6 +690,7 @@ function renderDashboard(req, data) {
             <div class="panel-split">
               <div>
                 <div class="panel-list-label">Stav skladu</div>
+                <label class="ls-search sk-filter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" data-filter="stock-list-zbrane" placeholder="Hledat položku…" autocomplete="off"></label>
                 <div id="stock-list-zbrane">${formatSklad(zbrane, null, false, 'zbrane')}</div>
               </div>
               <div>
@@ -721,6 +721,7 @@ function renderDashboard(req, data) {
             <div class="panel-split">
               <div>
                 <div class="panel-list-label">Stav skladu</div>
+                <label class="ls-search sk-filter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" data-filter="stock-list-weed" placeholder="Hledat položku…" autocomplete="off"></label>
                 <div id="stock-list-weed">${formatSklad(weed, new Proxy({},{get:()=>({prodej:150})}), true, 'weed')}</div>
               </div>
               <div>
@@ -861,6 +862,7 @@ function renderDashboard(req, data) {
             <div class="panel-split">
               <div>
                 <div class="panel-list-label">Stav skladu</div>
+                <label class="ls-search sk-filter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" data-filter="stock-list-drogy" placeholder="Hledat položku…" autocomplete="off"></label>
                 <div id="stock-list-drogy">${formatSklad(drogy, null, true, 'drogy')}</div>
               </div>
               <div>
@@ -887,6 +889,7 @@ function renderDashboard(req, data) {
             <div class="panel-split">
               <div>
                 <div class="panel-list-label">Stav skladu</div>
+                <label class="ls-search sk-filter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" data-filter="stock-list-chemky" placeholder="Hledat položku…" autocomplete="off"></label>
                 <div id="stock-list-chemky">${formatSklad(chemky||{}, null, false, 'chemky')}</div>
               </div>
               <div>
@@ -968,6 +971,26 @@ function renderDashboard(req, data) {
 
       </div>
     </div>
+
+    ${!memberOnly ? `
+    <!-- ── GRAF VÝVOJE ZÁSOB ── -->
+    <div class="panel-card sk-chart" id="skChart">
+      <div class="sk-chart-head">
+        <div class="sk-chart-title">Vývoj zásob</div>
+        <div class="sk-seg" id="skChartSec" role="group" aria-label="Sekce">
+          <button type="button" data-sec="weed" class="active">Weed</button><button type="button" data-sec="drogy">Drogy</button><button type="button" data-sec="chemky">Chemky</button><button type="button" data-sec="zbrane">Zbraně</button>
+        </div>
+        <div class="sk-chart-ctrl">
+          <select id="skChartItem" aria-label="Položka"><option value="">Celkem</option></select>
+          <div class="sk-seg" id="skChartRange" role="group" aria-label="Období">
+            <button type="button" data-days="7">7 dní</button><button type="button" data-days="30" class="active">30 dní</button><button type="button" data-days="90">90 dní</button>
+          </div>
+        </div>
+      </div>
+      <div class="sk-chart-body" id="skChartBody"><div class="ledger-loading">Načítám historii…</div></div>
+      <div class="sk-chart-foot" id="skChartFoot"></div>
+    </div>
+    ` : ''}
   </main>
 
   <!-- MODAL: Spravovat položky katalogu -->
@@ -1151,6 +1174,8 @@ function renderDashboard(req, data) {
         const we=document.getElementById('stock-list-weed'); if(we) we.innerHTML=fmtSklad(d.weed,WEED_PRICE_MAP,true,'weed');
         const dr=document.getElementById('stock-list-drogy'); if(dr) dr.innerHTML=fmtSklad(d.drogy,null,true,'drogy');
         const ch=document.getElementById('stock-list-chemky'); if(ch) ch.innerHTML=fmtSklad(d.chemky||{},null,false,'chemky');
+        applyStockFilters();
+        ['zbrane','weed','drogy','chemky'].forEach(function(k){var e=document.getElementById('cnt-'+k),o=d[k]||{};if(e)e.textContent=Object.keys(o).filter(function(n){return Number(o[n])>0;}).length;});
         if(d.chemky){ Object.assign(VYROBA_STOCK,d.chemky); Object.keys(VYROBA_STOCK).forEach(k=>{ if(!(k in d.chemky)) delete VYROBA_STOCK[k]; }); renderVyrobaStatMax(); renderVyrobaCalc(); }
         const ucetList=document.getElementById('ucet-recent-list');
         if(ucetList){
@@ -1179,6 +1204,16 @@ function renderDashboard(req, data) {
         if(window.SkChart) SkChart.reload();
       }catch(e){}
     }
+
+    // Filtr položek zásob (hledání v seznamu; po přerenderování se znovu použije)
+    function applyStockFilters(){
+      document.querySelectorAll('input[data-filter]').forEach(function(inp){
+        var box=document.getElementById(inp.getAttribute('data-filter')); if(!box)return;
+        var q=inp.value.trim().toLowerCase();
+        box.querySelectorAll('.sklad-row').forEach(function(r){r.style.display=(!q||r.textContent.toLowerCase().indexOf(q)>=0)?'':'none';});
+      });
+    }
+    document.addEventListener('input',function(e){if(e.target&&e.target.hasAttribute&&e.target.hasAttribute('data-filter'))applyStockFilters();});
 
     ${SK_CHART_JS}
 

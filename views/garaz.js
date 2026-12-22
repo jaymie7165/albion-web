@@ -134,7 +134,12 @@ function renderGaraz(req) {
     <p class="folio-footnote"><strong>Vozový park.</strong> Každý záznam nese SPZ, model, cenu v San Andreas Dollars (PDM), kdo vůz pořídil a k čemu slouží. Záznamy vidí všichni členové.</p>
  
     <div id="garage-loading" class="ledger-loading">Načítám vozový park…</div>
-    <div id="garage-grid" class="garage-grid"></div>
+    <div class="ls-toolbar">
+        <label class="ls-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" id="lsq" placeholder="Hledat vůz, SPZ, majitele…" autocomplete="off"></label>
+        <select id="lss" aria-label="Řazení"><option value="new">Nejnovější</option><option value="price-desc">Nejdražší</option><option value="price-asc">Nejlevnější</option><option value="name">Podle názvu</option></select>
+        <span class="ls-count" id="lsc"></span>
+      </div>
+      <div id="garage-grid" class="garage-grid"></div>
   </main>
  
   <!-- Modal -->
@@ -228,11 +233,27 @@ function renderGaraz(req) {
         '</div>';
       }
  
+      let lsQuery='',lsSort='new';
+      function carValue(c){return (+c.cena||0)+tuneSum(c);}
+      function visibleCars(){
+        const q=lsQuery.trim().toLowerCase();
+        let list=CARS.filter(c=>!q||[c.nazev,c.spz,c.kupil,c.pridal,c.ucel].join(' ').toLowerCase().indexOf(q)>=0);
+        const by={'new':(a,b)=>(b.createdAt||0)-(a.createdAt||0),'price-desc':(a,b)=>carValue(b)-carValue(a),'price-asc':(a,b)=>carValue(a)-carValue(b),'name':(a,b)=>String(a.nazev).localeCompare(String(b.nazev),'cs')};
+        return list.sort(by[lsSort]||by.new);
+      }
       function renderGarage(){
         const grid=document.getElementById('garage-grid');
-        if(!CARS.length){grid.innerHTML=ledgerEmptyHTML('Garáž je prázdná — žádný vůz nebyl dosud zapsán');return;}
-        grid.innerHTML=CARS.map(carCardHtml).join('');
+        const cnt=document.getElementById('lsc');
+        if(!CARS.length){grid.innerHTML=ledgerEmptyHTML('Garáž je prázdná — žádný vůz nebyl dosud zapsán');if(cnt)cnt.textContent='';return;}
+        const list=visibleCars();
+        if(cnt)cnt.textContent=list.length+(list.length===1?' vůz':list.length<5?' vozy':' vozů')+' · hodnota '+money(list.reduce((a,c)=>a+carValue(c),0));
+        grid.innerHTML=list.length?list.map(carCardHtml).join(''):ledgerEmptyHTML('Žádný vůz neodpovídá hledání');
       }
+      (function lsBind(){
+        const q=document.getElementById('lsq'),sel=document.getElementById('lss');
+        if(q)q.addEventListener('input',function(){lsQuery=this.value;renderGarage();});
+        if(sel)sel.addEventListener('change',function(){lsSort=this.value;renderGarage();});
+      })();
  
       // 3D tilt-hover (#12) — delegovaný listener, funguje i pro nově vykreslené karty
       (function tiltDelegate(){

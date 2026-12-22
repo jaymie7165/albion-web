@@ -56,7 +56,12 @@ function renderNemovitosti(req) {
     <p class="folio-footnote"><strong>Viditelnost.</strong> Každá lokace může být viditelná pro <strong>všechny členy</strong>, nebo označená jako <strong>jen pro vedení</strong> (Senior Member a výš) — v tom případě ji uvidí pouze oni. Kartu lze kdykoliv stáhnout jako obrázek pro sdílení na Discordu.</p>
 
     <div id="nem-loading" class="ledger-loading">Načítám nemovitosti…</div>
-    <div id="nem-grid" class="nem-grid"></div>
+    <div class="ls-toolbar">
+        <label class="ls-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" id="lsq" placeholder="Hledat nemovitost, adresu, majitele…" autocomplete="off"></label>
+        <select id="lss" aria-label="Řazení"><option value="new">Nejnovější</option><option value="price-desc">Nejdražší</option><option value="price-asc">Nejlevnější</option><option value="name">Podle názvu</option></select>
+        <span class="ls-count" id="lsc"></span>
+      </div>
+      <div id="nem-grid" class="nem-grid"></div>
   </main>
 
   <div class="modal-overlay" id="nemModal">
@@ -141,11 +146,26 @@ function renderNemovitosti(req) {
       '</div>';
     }
 
+    let lsQuery = '', lsSort = 'new';
+    function visibleItems(){
+      const q = lsQuery.trim().toLowerCase();
+      const list = ITEMS.filter(it => !q || [it.nazev, it.postal, it.popis, it.pridal].join(' ').toLowerCase().indexOf(q) >= 0);
+      const by = { 'new': (a, b) => (b.createdAt || 0) - (a.createdAt || 0), 'price-desc': (a, b) => (+b.cena || 0) - (+a.cena || 0), 'price-asc': (a, b) => (+a.cena || 0) - (+b.cena || 0), 'name': (a, b) => String(a.nazev).localeCompare(String(b.nazev), 'cs') };
+      return list.sort(by[lsSort] || by.new);
+    }
     function renderGrid(){
       const grid = document.getElementById('nem-grid');
-      if(!ITEMS.length){ grid.innerHTML = ledgerEmptyHTML('Zatím žádná evidovaná nemovitost', false, 'stock'); return; }
-      grid.innerHTML = ITEMS.map(cardHtml).join('');
+      const cnt = document.getElementById('lsc');
+      if(!ITEMS.length){ grid.innerHTML = ledgerEmptyHTML('Zatím žádná evidovaná nemovitost', false, 'stock'); if(cnt) cnt.textContent = ''; return; }
+      const list = visibleItems();
+      if(cnt) cnt.textContent = list.length + (list.length === 1 ? ' nemovitost' : list.length < 5 ? ' nemovitosti' : ' nemovitostí') + ' · hodnota $' + Math.round(list.reduce((a, it) => a + (+it.cena || 0), 0)).toLocaleString('cs-CZ');
+      grid.innerHTML = list.length ? list.map(cardHtml).join('') : ledgerEmptyHTML('Žádná nemovitost neodpovídá hledání');
     }
+    (function lsBind(){
+      const q = document.getElementById('lsq'), sel = document.getElementById('lss');
+      if(q) q.addEventListener('input', function(){ lsQuery = this.value; renderGrid(); });
+      if(sel) sel.addEventListener('change', function(){ lsSort = this.value; renderGrid(); });
+    })();
 
     // ── UPLOAD (víc fotek) ──
     function renderThumbs(){

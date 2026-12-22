@@ -17,6 +17,7 @@ function renderAudit(req) {
     .ucet-card-row:last-child{border-bottom:none}
     .src-web{font-family:var(--font-label);font-size:0.54rem;letter-spacing:0.1em;color:var(--oxblood-bright);border:1px solid var(--border-oxblood);padding:0.12rem 0.45rem}
     .src-bot{font-family:var(--font-label);font-size:0.54rem;letter-spacing:0.1em;color:var(--ivory-faint);border:1px solid var(--border);padding:0.12rem 0.45rem}
+    #audit-pager button,#jr-pager button{flex:none;width:auto;min-width:130px}
     .au-tabs{display:flex;gap:0.5rem;margin:0 0 1.4rem;flex-wrap:wrap}
     .au-tab{background:transparent;border:1px solid var(--border-brass);color:var(--ivory-dim);padding:0.55rem 1.2rem;font-family:var(--font-label);font-size:0.8rem;letter-spacing:0.06em;text-transform:uppercase;cursor:pointer}
     .au-tab.active{border-color:var(--sec,var(--oxblood-bright));color:var(--sec,var(--oxblood-bright));background:var(--oxblood-faint)}
@@ -81,7 +82,7 @@ function renderAudit(req) {
         <button class="typ-btn" onclick="filterAudit('Drogy')" id="filter-drogy" style="flex:none;padding:0.4rem 1rem">Drogy</button>
         <button class="typ-btn" onclick="filterAudit('Chemky')" id="filter-chemky" style="flex:none;padding:0.4rem 1rem">Chemky</button>
         <button class="typ-btn" onclick="filterAudit('Účetnictví')" id="filter-ucet" style="flex:none;padding:0.4rem 1rem">Účetnictví</button>
-        <span style="margin-left:auto;font-family:var(--font-label);font-size:0.54rem;letter-spacing:0.1em;color:var(--ivory-faint);display:flex;align-items:center;gap:0.6rem">
+        <span style="margin-left:auto;font-family:var(--font-label);font-size:0.8rem;letter-spacing:0.06em;color:var(--ivory-dim);display:flex;align-items:center;gap:0.6rem">
           <span style="display:inline-block;width:6px;height:6px;background:var(--oxblood-bright)"></span>Web
           <span style="display:inline-block;width:6px;height:6px;background:var(--ivory-faint)"></span>Bot
         </span>
