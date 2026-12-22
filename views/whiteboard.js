@@ -46,6 +46,12 @@ function renderWhiteboard(req) {
     #wb-textedit textarea{background:rgba(0,0,0,.35);color:#fff;border:1px dashed #9aa6ff;border-radius:4px;padding:2px 4px;font-family:var(--font-body,sans-serif);resize:none;outline:none;overflow:hidden;line-height:1.25}
     .wb-drop{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(80,100,200,.18);border:2px dashed #9aa6ff;font-family:var(--font-display,serif);font-size:1.4rem;color:#fff;z-index:6;pointer-events:none}
     @media(max-width:760px){.wb-tools{flex-direction:row;flex-wrap:wrap;position:static}.wb-wrap{flex-direction:column}.wb-stage{height:60vh}}
+    .wb-tabs{display:flex;gap:0.4rem;margin-bottom:0.8rem}
+    .wb-tabs .wb-btn.on{background:var(--oxblood,#444);border-color:var(--oxblood-bright,#aaa);color:var(--ivory,#fff)}
+    .wb-top[hidden],.wb-wrap[hidden],.wb-map[hidden]{display:none}
+    .wb-map iframe{width:100%;height:calc(100vh - 250px);min-height:480px;border:1px solid var(--border-brass,#555);border-radius:12px;background:#0d1017;display:block}
+    .wb-map p{font-family:var(--font-mono,monospace);font-size:0.68rem;color:var(--ivory-faint,#888);margin-top:0.5rem}
+    .wb-map a{color:var(--ivory-dim,#bbb)}
   </style>
   </head><body>
   ${renderNav(req, 'whiteboard')}
@@ -56,6 +62,11 @@ function renderWhiteboard(req) {
         <h1 class="page-title">Whiteboard</h1>
         <p class="page-sub">Společná tabule na plánování akcí — kresli, piš, vkládej fotky. Ukládá se automaticky a změny ostatních se objeví samy.</p>
       </div>
+    </div>
+
+    <div class="wb-tabs">
+      <button class="wb-btn on" type="button" data-tab="board">Tabule</button>
+      <button class="wb-btn" type="button" data-tab="mapa">3D mapa</button>
     </div>
 
     <div class="wb-top">
@@ -80,10 +91,37 @@ function renderWhiteboard(req) {
         </div>
       </div>
     </div>
+    <div class="wb-map" id="wb-map" hidden>
+      <iframe id="wb-mapframe" title="3D mapa GTA 5" data-src="https://electron-services.com/cs/tools/gta-5-map" allow="fullscreen" allowfullscreen></iframe>
+      <p>Zdroj mapy: <a href="https://electron-services.com/cs/tools/gta-5-map" target="_blank" rel="noopener">Electron Services</a> (odkaz otevře mapu v novém okně). Na tabuli ji dostaneš snímkem obrazovky a Ctrl+V.</p>
+    </div>
     <input type="file" id="wb-file" accept="image/*" style="display:none">
   </main>
   <div class="toast" id="toast"></div>
   <script src="/js/whiteboard.js"></script>
+  <script>
+  (function () {
+    var map = document.getElementById('wb-map'), frame = document.getElementById('wb-mapframe');
+    function show(tab) {
+      var isMap = tab === 'mapa';
+      map.hidden = !isMap;
+      document.querySelector('.wb-top').hidden = isMap;
+      document.querySelector('.wb-wrap').hidden = isMap;
+      [].forEach.call(document.querySelectorAll('[data-tab]'), function (b) { b.classList.toggle('on', b.getAttribute('data-tab') === tab); });
+      if (isMap && !frame.getAttribute('src')) frame.src = frame.getAttribute('data-src');
+      history.replaceState(null, '', isMap ? '#mapa' : location.pathname + location.search);
+    }
+    [].forEach.call(document.querySelectorAll('[data-tab]'), function (b) { b.addEventListener('click', function () { show(b.getAttribute('data-tab')); }); });
+    // na záložce s mapou nesmí klávesy (Del, Ctrl+Z…) měnit skrytou tabuli
+    window.addEventListener('keydown', function (e) { if (!map.hidden) e.stopPropagation(); }, true);
+    // vložení snímku přepne zpět na tabuli
+    window.addEventListener('paste', function (e) {
+      var items = (e.clipboardData && e.clipboardData.items) || [];
+      for (var i = 0; i < items.length; i++) if (items[i].type.indexOf('image/') === 0) { show('board'); break; }
+    }, true);
+    if (location.hash === '#mapa') show('mapa');
+  })();
+  </script>
   </body></html>`;
 }
 
