@@ -4859,7 +4859,7 @@ const SKUPINY_FILE = path.join(DATA_DIR, 'skupiny.json');
 const nactiSkupiny = () => fs.existsSync(SKUPINY_FILE) ? JSON.parse(fs.readFileSync(SKUPINY_FILE, 'utf8')) : [];
 const ulozSkupiny = d => { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(SKUPINY_FILE, JSON.stringify(d)); };
 app.get('/informace/puvodni', requireAuth, (req, res) => res.send(renderInformace(req)));
-app.get('/informace', requireAuth, requireAccess('informace'), (req, res) => res.send(require('./views/skupiny')(req)));
+require('./obsidian')(app, { DATA_DIR, requireAuth, requireAccess });
 app.get('/api/skupiny', requireAuth, requireAccess('informace'), (req, res) => res.json({ ok: true, skupiny: nactiSkupiny() }));
 app.post('/api/skupiny', requireAuth, requireAccess('informace'), (req, res) => {
   const b = req.body || {}, t = (v, max) => String(v || '').trim().slice(0, max);
