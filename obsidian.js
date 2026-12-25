@@ -81,7 +81,8 @@ module.exports = function (app, { DATA_DIR, requireAuth, requireAccess }) {
     if (!a || !c || a === c || !typ) return res.json({ ok: false, error: 'Vyber jiný záznam a vyplň typ vztahu' });
     if (db.vazby.some(v => v.typ.toLowerCase() === typ.toLowerCase() && v.a === a.id && v.b === c.id))
       return res.json({ ok: false, error: 'Tohle propojení už existuje' });
-    db.vazby.push({ id: 'V' + Date.now().toString(36), a: a.id, b: c.id, typ, poznamka: t(b.poznamka, 1000), datum: t(b.datum, 10) });
+    const druh = ['spoluprace', 'obchod', 'konflikt'].includes(b.druh) ? b.druh : 'neznamy';
+    db.vazby.push({ id: 'V' + Date.now().toString(36), a: a.id, b: c.id, typ, druh, poznamka: t(b.poznamka, 1000), datum: t(b.datum, 10) });
     [a, c].forEach(z => log(z, req.session.icName, 'Propojeno: ' + a.nazev + ' (' + typ + ') ' + c.nazev));
     save(db);
     res.json({ ok: true });
@@ -118,22 +119,31 @@ module.exports = function (app, { DATA_DIR, requireAuth, requireAccess }) {
 .ob-txt{white-space:pre-wrap;line-height:1.7;margin-top:1rem}
 .ob img{width:130px;height:130px;object-fit:cover;border-radius:var(--radius-sm);margin:.4rem .4rem 0 0}
 .ob-f{display:grid;gap:.6rem;max-width:640px}
-.ob-stage{position:relative;height:min(70vh,640px);border:1px solid var(--border-brass);border-radius:var(--radius-lg);overflow:hidden;
-background:linear-gradient(115deg,transparent 40%,rgba(190,170,255,.07) 41%,transparent 62%),radial-gradient(ellipse at 50% 45%,#242038,#07060b 72%);box-shadow:var(--shadow)}
-.ob-stage.mini{height:380px;margin-top:1rem}
-.ob-stage svg{width:100%;height:100%;touch-action:none;display:block}
-.ob-stage line{stroke:#8d80b8;stroke-opacity:.35;stroke-width:1.2;transition:.2s}
-.ob-stage .e text{fill:#f0d9a8;font-size:11px;text-anchor:middle;opacity:0;pointer-events:none}
-.ob-stage .e.hot line{stroke:#e8c083;stroke-opacity:1;stroke-width:2;stroke-dasharray:6 4;animation:tok 1s linear infinite}
-.ob-stage .e.hot text,.ob-stage.mini .e text{opacity:1}
-.ob-stage .n{cursor:pointer;transition:opacity .2s;outline:none}
-.ob-stage .n text{fill:#f5efe6;font-size:12px;text-anchor:middle;paint-order:stroke;stroke:#07060b;stroke-width:3px}
-.ob-stage .n path{fill:#12101b;stroke:currentColor;stroke-width:2;filter:drop-shadow(0 0 7px currentColor)}
-.ob-stage .n:hover path,.ob-stage .n:focus path{fill:currentColor}
-.ob-stage .dim{opacity:.12}
-.ob-leg{position:absolute;left:14px;bottom:10px;display:flex;gap:14px;font-size:.75rem;pointer-events:none}
-@keyframes tok{to{stroke-dashoffset:-20}}
-@media(prefers-reduced-motion:reduce){.ob-stage .e.hot line{animation:none}}
+.ob-map{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:.8rem}
+@media(max-width:900px){.ob-map{grid-template-columns:1fr}}
+.ob-stage{position:relative;height:min(74vh,720px);border:1px solid var(--border-brass);border-radius:var(--radius);overflow:hidden;background:url('/obsidian-mapa.jpg') center/cover,radial-gradient(ellipse,#211a12,#060504 75%)}
+.ob-stage.mini{height:420px;margin-top:1rem}
+.ob-stage svg{width:100%;height:100%;touch-action:none;cursor:grab}
+.mesto path{fill:none;stroke:#8a6d40;stroke-opacity:.22}.mesto .tepna{stroke-width:2;stroke-opacity:.32}
+.e path{fill:none;stroke:currentColor;stroke-width:1.8;stroke-opacity:.6}
+.e.konflikt .l,.e.neznamy .l{stroke-dasharray:8 6}
+.e .tok{stroke-width:5;stroke-linecap:round;stroke-dasharray:1 70;stroke-opacity:1;filter:drop-shadow(0 0 5px currentColor);animation:tok 2.4s linear infinite}
+.e text{fill:#fff0d0;font-size:12px;text-anchor:middle;opacity:0;paint-order:stroke;stroke:#000;stroke-width:4px}
+.e.hot text{opacity:1}.e.hot path{stroke-width:3.5;stroke-opacity:1}
+.n{cursor:pointer;outline:none;transition:opacity .25s}.n.dim{opacity:.12}
+.n .ring{fill:#100c08;stroke:currentColor;stroke-width:2.5;filter:drop-shadow(0 0 10px currentColor)}
+.n.stred .ring,.n:hover .ring,.n:focus .ring{stroke-width:4.5;filter:drop-shadow(0 0 22px currentColor)}
+.n path{fill:currentColor}.n image{filter:contrast(1.1) saturate(.8)}
+.n rect{fill:#0c0906;fill-opacity:.88}.n text{fill:#f7eedc;font-size:13px;text-anchor:middle;font-family:var(--font-display);font-weight:700}.n text.s{font-size:11px;opacity:.6;font-weight:400}
+.n .radar{fill:none;stroke:currentColor;animation:radar 2.2s ease-out infinite}
+@keyframes tok{to{stroke-dashoffset:-71}}
+@keyframes radar{from{transform:scale(1);opacity:.9}to{transform:scale(2.6);opacity:0}}
+@media(prefers-reduced-motion:reduce){.e .tok,.n .radar{display:none}}
+.ob-leg,.ob-zoom,.ob-stav{position:absolute;background:rgba(10,8,5,.85);border-radius:var(--radius-sm);font-size:.75rem;color:#c9bfb4}
+.ob-leg{left:12px;top:12px;display:grid;gap:3px;padding:.7rem .9rem;pointer-events:none}
+.ob-zoom{right:12px;bottom:12px;display:grid}.ob-zoom .ob-b{color:#f7eedc}.ob-stav{left:12px;bottom:12px;padding:.4rem .7rem;max-width:70%}
+.ob-side{border:1px solid var(--border-brass);border-top:3px solid var(--c);border-radius:var(--radius);padding:1rem;background:var(--panel)}
+.ob .ob-side img{width:90px;height:90px;border-radius:50%;border:2px solid var(--c)}
 .ob-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.9rem}
 .ob-card{display:block;background:var(--panel2);border:1px solid var(--border);border-top:3px solid var(--c);border-radius:var(--radius);padding:1rem;text-decoration:none;color:var(--ivory);transition:transform .18s,box-shadow .18s}
 .ob-card:hover,.ob-card:focus-visible{transform:translateY(-3px);box-shadow:0 10px 30px -10px var(--c)}
@@ -153,7 +163,10 @@ function client(admin) {
   const root = document.getElementById('ob');
   const BARVA = { osoba: '#e8c083', skupina: '#b7c96b', podnik: '#6fc7d9', info: '#c59cf0' };
   const TVAR = { osoba: 'M0-15a15 15 0 1 1-.1 0Z', skupina: 'M0-19 16-9 16 9 0 19-16 9-16-9Z', podnik: 'M-14-14H14V14H-14Z', info: 'M0-18 16 0 0 18-16 0Z' };
-  let db, tab = 'mapa', q = '', ov = '', fotky = [];
+  const JEDEN = { osoba: 'Osoba', skupina: 'Skupina', podnik: 'Podnik', info: 'Informace' };
+  const DRUHY = { spoluprace: ['Spolupráce', '#58d68d'], obchod: ['Obchodní vztah', '#e8b95c'], konflikt: ['Konflikt', '#ff4d4d'], neznamy: ['Neznámý vztah', '#9a938a'] };
+  const F = { ft: '', fv: '', fs: '' }, rucne = new Map(), kde = new Map(), pohled = { x: 0, y: 0, k: 0 };
+  let vyber = '', db, tab = 'mapa', q = '', ov = '', fotky = [];
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const get = id => db.zaznamy.find(z => z.id === id);
   const link = z => '<a href="#' + z.id + '">' + esc(z.nazev) + '</a>';
@@ -189,9 +202,11 @@ function client(admin) {
     if (z) return profil(z);
     root.innerHTML = '<div class="ob-bar">' + Object.keys(TAB).map(k => '<button class="ob-b' + (k === tab ? ' on' : '') + '" data-act="tab" data-arg="' + k + '">' + TAB[k] + '</button>').join('') +
       '</div><div class="ob-bar"><input type="text" id="q" placeholder="Hledat jméno, štítek, ID, text" value="' + esc(q) + '"><select id="ov"><option value="">Všechny stavy ověření</option>' + opts(OV, ov) + '</select>' +
-      (tab === 'vazby' || tab === 'mapa' ? '' : btn('novy', 'Přidat záznam')) + '</div><div id="list"></div>';
+      (tab === 'mapa' ? [['ft', 'Všechny typy', JEDEN], ['fv', 'Všechny vztahy', Object.fromEntries(Object.entries(DRUHY).map(([k, d]) => [k, d[0]]))], ['fs', 'Všechny štítky', Object.fromEntries(db.zaznamy.flatMap(o => o.stitky).map(x => [esc(x), esc(x)]))]]
+        .map(([k, n, o]) => '<select data-f="' + k + '"><option value="">' + n + '</option>' + opts(o, F[k]) + '</select>').join('') + btn('reset', 'Reset filtrů') : '') + (tab === 'vazby' || tab === 'mapa' ? '' : btn('novy', 'Přidat záznam')) + '</div><div id="list"></div>';
     document.getElementById('q').oninput = e => { q = e.target.value; seznam(); };
     document.getElementById('ov').onchange = e => { ov = e.target.value; seznam(); };
+    root.querySelectorAll('[data-f]').forEach(x => { x.onchange = () => { F[x.dataset.f] = x.value; seznam(); }; });
     seznam();
   }
 
@@ -211,7 +226,7 @@ function client(admin) {
       '<label><input type="checkbox" id="obr"> Roli má vybraný záznam (ne ' + esc(z.nazev) + ')</label>' +
       '<input type="text" id="vtyp" list="typy" placeholder="Role, např. člen, vedení, majitel"><datalist id="typy">' +
       ['člen', 'vedení', 'majitel', 'zaměstnanec', 'kontakt', 'rodina', 'partner', 'spojenec', 'nepřítel'].map(x => '<option value="' + x + '">').join('') +
-      '</datalist><input type="date" id="vdat"><input type="text" id="vpoz" placeholder="Poznámka">' + btn('propojit', 'Propojit', z.id) + '</div>' +
+      '</datalist><select id="vdruh">' + opts(Object.fromEntries(Object.entries(DRUHY).map(([k, d]) => [k, d[0]])), 'neznamy') + '</select><input type="date" id="vdat"><input type="text" id="vpoz" placeholder="Poznámka">' + btn('propojit', 'Propojit', z.id) + '</div>' +
       '<h2>Historie změn</h2>' + (z.historie || []).map(h => '<div class="ob-m">' + new Date(h.kdy).toLocaleString('cs-CZ') + ', ' + esc(h.kdo) + ': ' + esc(h.co) + '</div>').join('');
     if (vazby.length) {
       const ids = new Set([z.id, ...vazby.flatMap(v => [v.a, v.b])]);
@@ -220,64 +235,107 @@ function client(admin) {
   }
 
   function mapa(el, zaznamy, hledam, stred) {
-    el.className = 'ob-stage' + (stred ? ' mini' : '');
-    if (!zaznamy.length) { el.innerHTML = '<p style="color:#f5efe6;padding:2rem">Mapa je zatím prázdná. Přidej první záznam v záložce Osoby, Skupiny nebo Podniky.</p>'; return; }
-    const W = el.clientWidth, H = el.clientHeight;
-    const N = zaznamy.map((z, i) => ({ z, x: W / 2 + Math.cos(i * 2.4) * (40 + i * 6), y: H / 2 + Math.sin(i * 2.4) * (40 + i * 6), vx: 0, vy: 0, fix: z.id === stred }));
-    N.filter(n => n.fix).forEach(n => { n.x = W / 2; n.y = H / 2; });
-    const byId = new Map(N.map(n => [n.z.id, n]));
-    const E = db.vazby.filter(v => byId.has(v.a) && byId.has(v.b)).map(v => ({ v, a: byId.get(v.a), b: byId.get(v.b) }));
-    el.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '">' + E.map(e => '<g class="e"><line/><text>' + esc(e.v.typ) + '</text></g>').join('') +
-      N.map(n => '<g class="n" tabindex="0" role="link" style="color:' + BARVA[n.z.typ] + '"><path d="' + TVAR[n.z.typ] + '"/><text y="34">' + esc(n.z.nazev) + '</text></g>').join('') +
-      '</svg><div class="ob-leg">' + Object.keys(BARVA).map(k => '<span style="color:' + BARVA[k] + '">' + TAB[k] + '</span>').join('') + '</div>';
-    const svg = el.firstChild, ns = svg.querySelectorAll('.n'), es = svg.querySelectorAll('.e');
-    const sedi = n => !hledam || (n.z.nazev + ' ' + n.z.id + ' ' + n.z.stitky.join(' ')).toLowerCase().includes(hledam);
-    const svit = n => {
-      const okoli = new Set([n]);
-      E.forEach((e, i) => { const hot = n && (e.a === n || e.b === n); es[i].classList.toggle('hot', !!hot); if (hot) okoli.add(e.a).add(e.b); });
-      N.forEach((m, i) => ns[i].classList.toggle('dim', n ? !okoli.has(m) : !sedi(m)));
-    };
-    const kresli = () => {
-      N.forEach((n, i) => ns[i].setAttribute('transform', 'translate(' + n.x + ',' + n.y + ')'));
-      E.forEach((e, i) => {
-        const l = es[i].firstChild, t = es[i].lastChild;
-        l.setAttribute('x1', e.a.x); l.setAttribute('y1', e.a.y); l.setAttribute('x2', e.b.x); l.setAttribute('y2', e.b.y);
-        t.setAttribute('x', (e.a.x + e.b.x) / 2); t.setAttribute('y', (e.a.y + e.b.y) / 2);
-      });
-    };
-    const krok = () => {
-      N.forEach((a, i) => N.slice(i + 1).forEach(b => {
-        const dx = a.x - b.x || 1, dy = a.y - b.y || 1, d2 = Math.max(dx * dx + dy * dy, 400), f = 2600 / d2;
-        a.vx += dx * f / 10; a.vy += dy * f / 10; b.vx -= dx * f / 10; b.vy -= dy * f / 10;
-      }));
-      E.forEach(({ a, b }) => {
-        const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, f = (d - 130) * 0.008 / d;
-        a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
-      });
-      N.forEach(n => {
-        if (n.fix) { n.vx = n.vy = 0; return; }
-        n.vx = (n.vx + (W / 2 - n.x) * 0.002) * 0.85; n.vy = (n.vy + (H / 2 - n.y) * 0.002) * 0.85;
-        n.x = Math.max(40, Math.min(W - 40, n.x + n.vx)); n.y = Math.max(30, Math.min(H - 50, n.y + n.vy));
-      });
-    };
-    let zbyva = 260, bezi = false, tah = null;
-    const anim = () => { bezi = zbyva-- > 0 && svg.isConnected; if (!bezi) return; krok(); kresli(); requestAnimationFrame(anim); };
-    const spust = k => { zbyva = k; if (!bezi) anim(); };
-    ns.forEach((g, i) => {
-      const n = N[i];
-      g.onpointerenter = g.onfocus = () => svit(n);
-      g.onpointerleave = g.onblur = () => { if (!tah) svit(null); };
-      g.onkeydown = e => { if (e.key === 'Enter') location.hash = n.z.id; };
-      g.onpointerdown = e => { g.setPointerCapture(e.pointerId); tah = { x: e.clientX, y: e.clientY, pohyb: false }; n.fix = true; };
-      g.onpointermove = e => {
-        if (!tah) return;
-        if (Math.hypot(e.clientX - tah.x, e.clientY - tah.y) > 5) tah.pohyb = true;
-        if (tah.pohyb) { const r = svg.getBoundingClientRect(); n.x = e.clientX - r.left; n.y = e.clientY - r.top; spust(80); }
-      };
-      g.onpointerup = () => { if (tah && !tah.pohyb) location.hash = n.z.id; tah = null; n.fix = n.z.id === stred; };
-      g.onpointercancel = () => { tah = null; n.fix = n.z.id === stred; };
+    const mini = !!stred;
+    zaznamy = zaznamy.filter(z => mini || ((!F.ft || z.typ === F.ft) && (!F.fs || z.stitky.includes(F.fs))));
+    el.className = mini ? '' : 'ob-map';
+    if (!zaznamy.length) { el.innerHTML = '<p class="ob-m">Mapa je prázdná. Uprav filtry, nebo přidej první záznam v záložce Osoby, Skupiny či Podniky.</p>'; return; }
+    const ids = new Set(zaznamy.map(z => z.id));
+    const E = db.vazby.filter(v => ids.has(v.a) && ids.has(v.b) && (mini || !F.fv || (v.druh || 'neznamy') === F.fv));
+    const sousede = id => E.filter(e => e.a === id || e.b === id).map(e => e.a === id ? e.b : e.a);
+    let c = stred || vyber;
+    if (!ids.has(c)) c = [...ids].sort((a, b) => sousede(b).length - sousede(a).length)[0];
+    if (!mini) vyber = c;
+
+    // Vybraný uprostřed, další v kruzích podle vzdálenosti
+    const vrstva = new Map([[c, 0]]), fronta = [c];
+    for (const id of fronta) for (const s of sousede(id)) if (!vrstva.has(s)) { vrstva.set(s, Math.min(vrstva.get(id) + 1, 2)); fronta.push(s); }
+    ids.forEach(id => { if (!vrstva.has(id)) vrstva.set(id, 3); });
+    const cil = new Map([[c, [0, 0]]]);
+    [1, 2, 3].forEach(r => {
+      const k = [...ids].filter(id => vrstva.get(id) === r), R = [0, 230, 400, 540][r];
+      k.forEach((id, i) => { const u = i / k.length * 6.283 - 1.571 + (r - 1) * 0.45; cil.set(id, [Math.cos(u) * R * 1.3, Math.sin(u) * R]); });
     });
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { for (let i = 0; i < 260; i++) krok(); kresli(); } else spust(260);
+    if (!mini) rucne.forEach((p, id) => cil.has(id) && cil.set(id, p));
+
+    let seed = 7;
+    const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    let ulice = '', tepny = '';
+    for (let i = 0; i < 1100; i++) {
+      const x = Math.round(rnd() * 2000 - 850), y = Math.round(rnd() * 1400 - 700), d = Math.round(rnd() * 70 + 15);
+      ulice += 'M' + x + ' ' + y + (rnd() < 0.5 ? 'l' + d + ' ' + d / 3 : 'l' + -d / 3 + ' ' + d);
+    }
+    for (let i = 0; i < 9; i++) tepny += 'M-850 ' + Math.round(rnd() * 1400 - 700) + 'C-300 ' + Math.round(rnd() * 1400 - 700) + ' 500 ' + Math.round(rnd() * 1400 - 700) + ' 1200 ' + Math.round(rnd() * 1400 - 700);
+
+    const uzel = id => {
+      const z = get(id), r = id === c ? 46 : 34, f = z.fotky[0];
+      return '<g class="n' + (id === c ? ' stred' : '') + '" data-id="' + id + '" tabindex="0" role="button" style="color:' + BARVA[z.typ] + '">' + (id === c ? '<circle class="radar" r="' + r + '"/>' : '') +
+        '<circle class="ring" r="' + r + '"/>' + (f ? '<image href="/api/obsidian/foto/' + f + '" x="' + -r + '" y="' + -r + '" width="' + 2 * r + '" height="' + 2 * r + '" preserveAspectRatio="xMidYMid slice" style="clip-path:circle(47%)"/>' : '<path d="' + TVAR[z.typ] + '"/>') +
+        '<rect x="-72" y="' + (r + 7) + '" width="144" height="38" rx="9"/><text y="' + (r + 23) + '">' + esc(z.nazev.slice(0, 20)) + '</text><text class="s" y="' + (r + 38) + '">' + esc(z.kategorie || JEDEN[z.typ]) + '</text></g>';
+    };
+    const hrany = E.map(e => { const d = e.druh || 'neznamy'; return '<g class="e ' + d + '" style="color:' + DRUHY[d][1] + '"><path class="l"/><path class="tok"/><text>' + esc(e.typ) + '</text></g>'; }).join('');
+    const svgHtml = '<svg><g class="mesto"><path d="' + ulice + '"/><path class="tepna" d="' + tepny + '"/></g>' + hrany + [...ids].map(uzel).join('') + '</svg>';
+
+    const z = get(c);
+    const pocet = t => sousede(c).filter(id => get(id).typ === t).length;
+    const poznamky = sousede(c).map(get).filter(o => o.typ === 'info');
+    el.innerHTML = mini ? '<div class="ob-stage mini">' + svgHtml + '</div>' :
+      '<div class="ob-stage">' + svgHtml + '<div class="ob-leg">' + ['osoba', 'skupina', 'podnik', 'info'].map(k => '<span style="color:' + BARVA[k] + '">● ' + JEDEN[k] + '</span>').join('') +
+      Object.values(DRUHY).map(d => '<span style="color:' + d[1] + '">— ' + d[0] + '</span>').join('') + '</div><div class="ob-zoom">' + btn('zoom', '+', 1.25) + btn('zoom', '−', 0.8) + btn('stred', '◎') + '</div>' +
+      '<div class="ob-stav">Záznamů: ' + ids.size + ', propojení: ' + E.length + '. Poslední změna: ' + new Date(Math.max(...zaznamy.map(o => Date.parse(o.upraveno)))).toLocaleString('cs-CZ') + '</div></div>' +
+      '<aside class="ob-side" style="--c:' + BARVA[z.typ] + '">' + (z.fotky[0] ? foto(z.fotky[0]) : '') + '<h2>' + esc(z.nazev) + '</h2><div class="ob-m">' + JEDEN[z.typ] + ', ' + OV[z.overeni] + '</div><p>' + esc(z.poznamky.slice(0, 180)) + '</p>' +
+      ['osoba', 'skupina', 'podnik'].map(t => '<div class="ob-row"><span>' + TAB[t] + '</span><b>' + pocet(t) + '</b></div>').join('') +
+      '<h2>Poznámky (' + poznamky.length + ') ' + btn('note', '+', c) + '</h2>' + poznamky.slice(0, 3).map(o => '<div class="ob-row"><span>' + link(o) + '<br><span class="ob-m">' + esc(o.poznamky.slice(0, 80)) + '</span></span></div>').join('') +
+      '<p>' + btn('detail', 'Zobrazit detail', c) + '</p></aside>';
+
+    const stage = mini ? el.firstChild : el.querySelector('.ob-stage'), svg = stage.querySelector('svg');
+    const W = stage.clientWidth, H = stage.clientHeight;
+    const view = mini ? { x: 0, y: 0, k: Math.min(1, W / 800, H / 620) } : pohled;
+    view.k = view.k || Math.min(1.1, W / 850);
+    const vb = () => svg.setAttribute('viewBox', [view.x - W / 2 / view.k, view.y - H / 2 / view.k, W / view.k, H / view.k].join(' '));
+    const ns = [...svg.querySelectorAll('.n')], es = [...svg.querySelectorAll('.e')];
+    const P = new Map([...cil].map(([id]) => [id, (!mini && kde.get(id)) || [0, 0]]));
+    const kresli = () => {
+      ns.forEach(g => g.setAttribute('transform', 'translate(' + P.get(g.dataset.id) + ')'));
+      E.forEach((e, i) => {
+        const a = P.get(e.a), b = P.get(e.b);
+        es[i].querySelectorAll('path').forEach(p => p.setAttribute('d', 'M' + a + 'L' + b));
+        const t = es[i].lastChild; t.setAttribute('x', (a[0] + b[0]) / 2); t.setAttribute('y', (a[1] + b[1]) / 2 - 6);
+      });
+      if (!mini) P.forEach((p, id) => kde.set(id, p));
+    };
+    const start = new Map(P), t0 = performance.now(), klid = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let tah = null;
+    const anim = () => {
+      const u = klid ? 1 : Math.min(1, (performance.now() - t0) / 700), k = 1 - Math.pow(1 - u, 3);
+      cil.forEach((p, id) => { const s = start.get(id); P.set(id, [s[0] + (p[0] - s[0]) * k, s[1] + (p[1] - s[1]) * k]); });
+      kresli();
+      if (u < 1 && !tah && svg.isConnected) requestAnimationFrame(anim);
+    };
+    vb(); anim();
+
+    const svit = id => {
+      const okoli = id && new Set([id, ...sousede(id)]);
+      E.forEach((e, i) => es[i].classList.toggle('hot', e.a === id || e.b === id));
+      ns.forEach(g => { const o = get(g.dataset.id); g.classList.toggle('dim', id ? !okoli.has(o.id) : !!hledam && !(o.nazev + ' ' + o.id + ' ' + o.stitky.join(' ')).toLowerCase().includes(hledam)); });
+    };
+    const otevri = id => { if (mini) { location.hash = id; return; } vyber = id; rucne.clear(); Object.assign(view, { x: 0, y: 0 }); seznam(); };
+    ns.forEach(g => {
+      g.onpointerenter = g.onfocus = () => svit(g.dataset.id);
+      g.onpointerleave = g.onblur = () => svit(null);
+      g.onkeydown = e => { if (e.key === 'Enter') otevri(g.dataset.id); };
+    });
+    svg.onpointerdown = e => { const g = e.target.closest('.n'); svg.setPointerCapture(e.pointerId); tah = { id: g && g.dataset.id, x: e.clientX, y: e.clientY, pohyb: 0 }; };
+    svg.onpointermove = e => {
+      if (!tah) return;
+      const dx = (e.clientX - tah.x) / view.k, dy = (e.clientY - tah.y) / view.k;
+      tah.x = e.clientX; tah.y = e.clientY; tah.pohyb += Math.abs(dx) + Math.abs(dy);
+      if (tah.id) { const p = P.get(tah.id), q2 = [p[0] + dx, p[1] + dy]; P.set(tah.id, q2); if (!mini) rucne.set(tah.id, q2); kresli(); }
+      else { view.x -= dx; view.y -= dy; vb(); }
+    };
+    svg.onpointerup = () => { if (tah && tah.id && tah.pohyb < 5) otevri(tah.id); tah = null; };
+    svg.onpointercancel = () => { tah = null; };
+    mapa.zoom = f => { view.k = Math.max(0.3, Math.min(3, view.k * f)); vb(); };
+    if (!mini) svg.onwheel = e => { e.preventDefault(); mapa.zoom(e.deltaY < 0 ? 1.12 : 0.89); };
     svit(null);
   }
 
@@ -308,18 +366,27 @@ function client(admin) {
     const act = el.dataset.act, arg = el.dataset.arg;
     if (act === 'tab') { tab = arg; show(); }
     if (act === 'zpet') { location.hash = ''; }
-    if (act === 'zrus') show();
+    if (act === 'zrus') { formular.pripojit = ''; show(); }
+    if (act === 'detail') location.hash = arg;
+    if (act === 'note') { formular({ typ: 'info' }); formular.pripojit = arg; }
+    if (act === 'zoom') mapa.zoom(Number(arg));
+    if (act === 'stred') { rucne.clear(); Object.assign(pohled, { x: 0, y: 0, k: 0 }); seznam(); }
+    if (act === 'reset') { Object.assign(F, { ft: '', fv: '', fs: '' }); q = ov = ''; vyber = ''; rucne.clear(); Object.assign(pohled, { x: 0, y: 0, k: 0 }); show(); }
     if (act === 'novy') formular({ typ: tab });
     if (act === 'upravit') formular(get(arg));
     if (act === 'bezfoto') { fotky.splice(Number(arg), 1); formular.nahledy(); }
     if (act === 'ulozit') {
       const z = formular.puvodni;
       const d = await api('/zaznam', 'POST', { id: z.id, typ: z.typ, upraveno: z.upraveno, nazev: val('nazev'), kategorie: val('kat'), stitky: val('stit'), overeni: val('over'), poznamky: val('pozn'), fotky });
-      if (d.ok) { location.hash = d.id; load(); }
+      if (d.ok) {
+        if (formular.pripojit) await api('/vazba', 'POST', { a: d.id, b: formular.pripojit, typ: 'poznámka' });
+        formular.pripojit = '';
+        location.hash = d.id; load();
+      }
     }
     if (act === 'propojit') {
       const obr = document.getElementById('obr').checked, cil = val('cil');
-      const d = await api('/vazba', 'POST', { a: obr ? cil : arg, b: obr ? arg : cil, typ: val('vtyp'), datum: val('vdat'), poznamka: val('vpoz') });
+      const d = await api('/vazba', 'POST', { a: obr ? cil : arg, b: obr ? arg : cil, typ: val('vtyp'), druh: val('vdruh'), datum: val('vdat'), poznamka: val('vpoz') });
       if (d.ok) load();
     }
     if ((act === 'zrusit' || act === 'smazat') && confirm('Opravdu odstranit?')) {
