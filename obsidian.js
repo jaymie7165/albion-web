@@ -5,8 +5,8 @@ const { baseStyles } = require('./styles');
 const { renderNav } = require('./nav');
 const { writeJsonAtomic } = require('./utils');
 
-const TYPY = { osoba: 'OS', skupina: 'SK', podnik: 'PO', info: 'IN' };
-const OVERENI = ['neovereno', 'castecne', 'overeno', 'vyvraceno'];
+const TYPY = { osoba: 'OS', skupina: 'SK', podnik: 'PO', info: 'IN', udalost: 'UD' };
+const OVERENI = ['neovereno', 'castecne', 'overeno', 'vyvraceno', 'zastarale'];
 
 module.exports = function (app, { DATA_DIR, requireAuth, requireAccess }) {
   const FILE = path.join(DATA_DIR, 'obsidian.json');
@@ -62,7 +62,7 @@ module.exports = function (app, { DATA_DIR, requireAuth, requireAccess }) {
       nazev: t(b.nazev, 100), kategorie: t(b.kategorie, 40),
       stitky: t(b.stitky, 300).split(',').map(s => s.trim()).filter(Boolean),
       overeni: OVERENI.includes(b.overeni) ? b.overeni : 'neovereno',
-      poznamky: t(b.poznamky, 10000),
+      poznamky: t(b.poznamky, 10000), datum: t(b.datum, 10), zdroj: t(b.zdroj, 200),
       fotky: (Array.isArray(b.fotky) ? b.fotky : []).slice(0, 8).map(ulozFoto).filter(Boolean),
     };
     let co = 'Vytvořeno';
@@ -72,6 +72,18 @@ module.exports = function (app, { DATA_DIR, requireAuth, requireAccess }) {
     log(z, kdo, co);
     save(db);
     res.json({ ok: true, id: z.id });
+  });
+
+  app.post('/api/obsidian/spis', ...guard, (req, res) => {
+    const b = req.body || {}, db = load(), z = db.zaznamy.find(x => x.id === b.id);
+    if (!z || b.upraveno !== z.upraveno) return res.json({ ok: false, error: 'Záznam se mezitím změnil. Načti stránku znovu.' });
+    const novy = !z.spis;
+    z.spis = { cislo: novy ? (db.spisu = (db.spisu || 0) + 1) : z.spis.cislo,
+      priorita: ['attention', 'important'].includes(b.priorita) ? b.priorita : 'standard',
+      status: ['uzavreny', 'archiv'].includes(b.status) ? b.status : 'aktivni', zavery: t(b.zavery, 20000) };
+    log(z, req.session.icName, (novy ? 'Založen spis' : 'Upraven spis') + ' (priorita ' + z.spis.priorita + ', ' + z.spis.status + ')');
+    save(db);
+    res.json({ ok: true });
   });
 
   app.post('/api/obsidian/vazba', ...guard, (req, res) => {
@@ -149,6 +161,13 @@ module.exports = function (app, { DATA_DIR, requireAuth, requireAccess }) {
 .ob-card:hover,.ob-card:focus-visible{transform:translateY(-3px);box-shadow:0 10px 30px -10px var(--c)}
 .ob-card b{display:block;font-family:var(--font-display);font-size:1.3rem}
 .ob .ob-card img{width:100%;height:150px}
+.ds{max-width:860px;border:1px solid var(--border-brass);border-top:6px solid var(--p);border-radius:var(--radius);padding:clamp(1rem,4vw,2.5rem);background:var(--panel)}
+.ds header{display:flex;gap:1.2rem;flex-wrap:wrap;align-items:center;border-bottom:3px double var(--border-brass);padding-bottom:1.2rem}
+.ds h3{font-family:var(--font-display);font-size:2.3rem;margin:.2rem 0;color:var(--ivory)}
+.razitko{margin-left:auto;transform:rotate(-9deg);border:3px double var(--p);color:var(--p);padding:.5rem 1.2rem;font-family:var(--font-display);font-size:1.8rem;font-weight:700;text-align:center}
+.razitko small{display:block;font-size:.9rem}
+.ds figure{display:inline-block;margin:0 .6rem .6rem 0;vertical-align:top;max-width:130px}
+@media print{body *{visibility:hidden}.ds,.ds *{visibility:visible}.ds{position:absolute;left:0;top:0;width:100%}.ds button,.ob-noprint{display:none}}
 </style></head><body>${renderNav(req, 'informace')}
 <main><div class="page-header"><div><div class="page-label">Obsidian</div><h1 class="page-title">Informace</h1></div></div>
 <div class="ob" id="ob">Načítám…</div></main>
@@ -158,12 +177,12 @@ module.exports = function (app, { DATA_DIR, requireAuth, requireAccess }) {
 
 // Běží v prohlížeči.
 function client(admin) {
-  const TAB = { mapa: 'Mapa', osoba: 'Osoby', skupina: 'Skupiny', podnik: 'Podniky', vazby: 'Propojení', info: 'Informace' };
-  const OV = { neovereno: 'Neověřeno', castecne: 'Částečně ověřeno', overeno: 'Ověřeno', vyvraceno: 'Vyvráceno' };
+  const TAB = { mapa: 'Mapa', osoba: 'Osoby', skupina: 'Skupiny', podnik: 'Podniky', vazby: 'Propojení', info: 'Informace', udalost: 'Události', spisy: 'Spisy' };
+  const OV = { neovereno: 'Neověřeno', castecne: 'Částečně ověřeno', overeno: 'Ověřeno', vyvraceno: 'Vyvráceno', zastarale: 'Zastaralé' };
   const root = document.getElementById('ob');
-  const BARVA = { osoba: '#e8c083', skupina: '#b7c96b', podnik: '#6fc7d9', info: '#c59cf0' };
-  const TVAR = { osoba: 'M0-15a15 15 0 1 1-.1 0Z', skupina: 'M0-19 16-9 16 9 0 19-16 9-16-9Z', podnik: 'M-14-14H14V14H-14Z', info: 'M0-18 16 0 0 18-16 0Z' };
-  const JEDEN = { osoba: 'Osoba', skupina: 'Skupina', podnik: 'Podnik', info: 'Informace' };
+  const BARVA = { osoba: '#e8c083', skupina: '#b7c96b', podnik: '#6fc7d9', info: '#c59cf0', udalost: '#ff9d6c' };
+  const TVAR = { osoba: 'M0-15a15 15 0 1 1-.1 0Z', skupina: 'M0-19 16-9 16 9 0 19-16 9-16-9Z', podnik: 'M-14-14H14V14H-14Z', info: 'M0-18 16 0 0 18-16 0Z', udalost: 'M0-18 17 13H-17Z' };
+  const JEDEN = { osoba: 'Osoba', skupina: 'Skupina', podnik: 'Podnik', info: 'Informace', udalost: 'Událost' };
   const DRUHY = { spoluprace: ['Spolupráce', '#58d68d'], obchod: ['Obchodní vztah', '#e8b95c'], konflikt: ['Konflikt', '#ff4d4d'], neznamy: ['Neznámý vztah', '#9a938a'] };
   const F = { ft: '', fv: '', fs: '' }, rucne = new Map(), kde = new Map(), pohled = { x: 0, y: 0, k: 0 };
   let vyber = '', db, tab = 'mapa', q = '', ov = '', fotky = [];
@@ -186,7 +205,11 @@ function client(admin) {
   function seznam() {
     const hledam = q.toLowerCase();
     if (tab === 'mapa') return mapa(document.getElementById('list'), db.zaznamy.filter(z => !ov || z.overeni === ov), hledam);
-    const radky = tab === 'vazby'
+    const radky = tab === 'spisy'
+      ? db.zaznamy.filter(z => z.spis && (!ov || z.overeni === ov) && (z.nazev + ' ' + cislo(z)).toLowerCase().includes(hledam))
+          .sort((a, b) => Object.keys(PRIO).indexOf(b.spis.priorita) - Object.keys(PRIO).indexOf(a.spis.priorita))
+          .map(z => '<a class="ob-card" style="--c:' + PRIO[z.spis.priorita][1] + '" href="#d/' + z.id + '"><span class="ob-m">' + cislo(z) + ', ' + PRIO[z.spis.priorita][0] + '</span><b>' + esc(z.nazev) + '</b><span class="ob-m">' + JEDEN[z.typ] + ', ' + STAV[z.spis.status] + '</span></a>')
+      : tab === 'vazby'
       ? db.vazby.filter(v => (get(v.a).nazev + get(v.b).nazev + v.typ).toLowerCase().includes(hledam))
           .map(v => '<div class="ob-row"><span>' + link(get(v.a)) + ': <span class="ob-m">' + esc(v.typ) + ' →</span> ' + link(get(v.b)) + '</span><span class="ob-m">' + esc(v.datum) + '</span></div>')
       : db.zaznamy.filter(z => z.typ === tab && (!ov || z.overeni === ov) && [z.id, z.nazev, z.kategorie, z.stitky.join(' '), z.poznamky].join(' ').toLowerCase().includes(hledam))
@@ -198,12 +221,12 @@ function client(admin) {
   }
 
   function show() {
-    const z = get(location.hash.slice(1));
-    if (z) return profil(z);
+    const h = location.hash.slice(1), z = get(h.replace('d/', ''));
+    if (z) return h.startsWith('d/') ? dossier(z) : profil(z);
     root.innerHTML = '<div class="ob-bar">' + Object.keys(TAB).map(k => '<button class="ob-b' + (k === tab ? ' on' : '') + '" data-act="tab" data-arg="' + k + '">' + TAB[k] + '</button>').join('') +
       '</div><div class="ob-bar"><input type="text" id="q" placeholder="Hledat jméno, štítek, ID, text" value="' + esc(q) + '"><select id="ov"><option value="">Všechny stavy ověření</option>' + opts(OV, ov) + '</select>' +
       (tab === 'mapa' ? [['ft', 'Všechny typy', JEDEN], ['fv', 'Všechny vztahy', Object.fromEntries(Object.entries(DRUHY).map(([k, d]) => [k, d[0]]))], ['fs', 'Všechny štítky', Object.fromEntries(db.zaznamy.flatMap(o => o.stitky).map(x => [esc(x), esc(x)]))]]
-        .map(([k, n, o]) => '<select data-f="' + k + '"><option value="">' + n + '</option>' + opts(o, F[k]) + '</select>').join('') + btn('reset', 'Reset filtrů') : '') + (tab === 'vazby' || tab === 'mapa' ? '' : btn('novy', 'Přidat záznam')) + '</div><div id="list"></div>';
+        .map(([k, n, o]) => '<select data-f="' + k + '"><option value="">' + n + '</option>' + opts(o, F[k]) + '</select>').join('') + btn('reset', 'Reset filtrů') : '') + (['vazby', 'mapa', 'spisy'].includes(tab) ? '' : btn('novy', 'Přidat záznam')) + '</div><div id="list"></div>';
     document.getElementById('q').oninput = e => { q = e.target.value; seznam(); };
     document.getElementById('ov').onchange = e => { ov = e.target.value; seznam(); };
     root.querySelectorAll('[data-f]').forEach(x => { x.onchange = () => { F[x.dataset.f] = x.value; seznam(); }; });
@@ -221,7 +244,7 @@ function client(admin) {
     const cile = db.zaznamy.filter(o => o.id !== z.id).map(o => '<option value="' + o.id + '">' + esc(o.nazev) + ' (' + TAB[o.typ] + ')</option>').join('');
     root.innerHTML = btn('zpet', 'Zpět na seznam') + '<h2>' + esc(z.nazev) + '</h2><div class="ob-m">' + z.id + ', ' + TAB[z.typ] + ', ' + OV[z.overeni] + '<br>' +
       esc([z.kategorie, ...z.stitky].filter(Boolean).join(', ')) + '</div><div>' + z.fotky.map(foto).join('') + '</div><div class="ob-txt">' + esc(z.poznamky) + '</div>' + (vazby.length ? '<div id="okoli"></div>' : '') + '<p>' +
-      btn('upravit', 'Upravit', z.id) + (admin ? ' ' + btn('smazat', 'Smazat záznam', z.id) : '') + '</p>' + skupiny +
+      btn('upravit', 'Upravit', z.id) + (['osoba', 'skupina', 'podnik'].includes(z.typ) ? ' ' + btn('spis', z.spis ? 'Otevřít spis' : 'Založit spis', z.id) : '') + (admin ? ' ' + btn('smazat', 'Smazat záznam', z.id) : '') + '</p>' + skupiny +
       '<h2>Přidat propojení</h2><div class="ob-f"><select id="cil">' + cile + '</select>' +
       '<label><input type="checkbox" id="obr"> Roli má vybraný záznam (ne ' + esc(z.nazev) + ')</label>' +
       '<input type="text" id="vtyp" list="typy" placeholder="Role, např. člen, vedení, majitel"><datalist id="typy">' +
@@ -232,6 +255,31 @@ function client(admin) {
       const ids = new Set([z.id, ...vazby.flatMap(v => [v.a, v.b])]);
       mapa(document.getElementById('okoli'), db.zaznamy.filter(o => ids.has(o.id)), '', z.id);
     }
+  }
+
+  const PRIO = { standard: ['Standard', '#9a938a'], attention: ['Attention', '#e8b95c'], important: ['Important', '#ff4d4d'] };
+  const STAV = { aktivni: 'Aktivní spis', uzavreny: 'Uzavřený spis', archiv: 'Archivovaný spis' };
+  const cislo = z => '#' + String(z.spis.cislo).padStart(5, '0');
+
+  function dossier(z) {
+    const s = z.spis || { priorita: 'standard', status: 'aktivni', zavery: '' };
+    const vazby = db.vazby.filter(v => v.a === z.id || v.b === z.id).map(v => ({ v, o: get(v.a === z.id ? v.b : v.a) }));
+    const typu = t => vazby.filter(x => x.o.typ === t);
+    const prazdne = '<p class="ob-m">Zatím bez záznamu.</p>';
+    const vztahy = t => typu(t).map(x => '<div class="ob-row"><span>' + link(x.o) + '<br><span class="ob-m">' + esc(get(x.v.a).nazev + ': ' + x.v.typ + ' (' + get(x.v.b).nazev + ') ' + x.v.poznamka) + '</span></span><span class="ob-m">' + esc(x.v.datum) + '</span></div>').join('') || prazdne;
+    const zapisy = t => typu(t).map(x => x.o).sort((a, b) => (b.datum || '').localeCompare(a.datum || ''))
+      .map(o => '<div class="ob-row"><span>' + link(o) + '<br><span class="ob-m">' + esc(o.poznamky) + '<br>Zdroj: ' + esc(o.zdroj || 'neuveden') + ', ' + OV[o.overeni] + '</span></span><span class="ob-m">' + esc(o.datum) + '</span></div>').join('') || prazdne;
+    const podklady = [z, ...vazby.map(x => x.o)].flatMap(o => o.fotky.map(f => '<figure>' + foto(f) + '<figcaption class="ob-m">' + esc([o.nazev, o.zdroj, o.datum].filter(Boolean).join(', ')) + '</figcaption></figure>')).join('') || prazdne;
+    const sekce = (n, html) => '<section><h2>' + n + '</h2>' + html + '</section>';
+    root.innerHTML = '<p class="ob-noprint">' + btn('zpet', 'Zpět na seznam') + ' ' + btn('detail', 'Profil záznamu', z.id) + ' ' + btn('tisk', 'Tisk / PDF') + '</p>' +
+      '<article class="ds" style="--p:' + PRIO[s.priorita][1] + '"><header>' + (z.fotky[0] ? foto(z.fotky[0]) : '') + '<div><div class="ob-m">Obsidian / Classified dossier</div><h3>' + esc(z.nazev) + '</h3><div class="ob-m">Dossier ID: ' + (z.spis ? cislo(z) : 'nový') + '<br>Status: ' + STAV[s.status] + '<br>Kategorie: ' + JEDEN[z.typ] + '</div></div><div class="razitko">Interní<small>' + PRIO[s.priorita][0] + '</small></div></header>' +
+      sekce('Základní identifikace', '<div class="ob-m">' + z.id + ', ' + OV[z.overeni] + '<br>' + esc([z.kategorie, ...z.stitky].filter(Boolean).join(', ')) + '</div><div class="ob-txt">' + esc(z.poznamky) + '</div>') +
+      sekce('Kontakty a vztahy', vztahy('osoba')) + sekce('Skupiny a příslušnost', vztahy('skupina')) + sekce('Podniky a obchodní vazby', vztahy('podnik')) +
+      sekce('Získané informace', zapisy('info') + btn('note', 'Přidat informaci', z.id)) +
+      sekce('Historie událostí', zapisy('udalost') + btn('udal', 'Přidat událost', z.id)) +
+      sekce('Fotografie a dokumenty', podklady) +
+      sekce('Interní poznámky a závěry', '<div class="ob-f"><label>Priorita<select id="sprio">' + opts(Object.fromEntries(Object.entries(PRIO).map(([k, p]) => [k, p[0]])), s.priorita) + '</select></label><label>Status<select id="sstav">' + opts(STAV, s.status) + '</select></label><textarea id="szav" rows="6">' + esc(s.zavery) + '</textarea>' + btn('spisuloz', 'Uložit spis', z.id) + '</div>') +
+      sekce('Historie změn', (z.historie || []).map(h => '<div class="ob-m">' + new Date(h.kdy).toLocaleString('cs-CZ') + ', ' + esc(h.kdo) + ': ' + esc(h.co) + '</div>').join('')) + '</article>';
   }
 
   function mapa(el, zaznamy, hledam, stred) {
@@ -279,7 +327,7 @@ function client(admin) {
     const pocet = t => sousede(c).filter(id => get(id).typ === t).length;
     const poznamky = sousede(c).map(get).filter(o => o.typ === 'info');
     el.innerHTML = mini ? '<div class="ob-stage mini">' + svgHtml + '</div>' :
-      '<div class="ob-stage">' + svgHtml + '<div class="ob-leg">' + ['osoba', 'skupina', 'podnik', 'info'].map(k => '<span style="color:' + BARVA[k] + '">● ' + JEDEN[k] + '</span>').join('') +
+      '<div class="ob-stage">' + svgHtml + '<div class="ob-leg">' + Object.keys(BARVA).map(k => '<span style="color:' + BARVA[k] + '">● ' + JEDEN[k] + '</span>').join('') +
       Object.values(DRUHY).map(d => '<span style="color:' + d[1] + '">— ' + d[0] + '</span>').join('') + '</div><div class="ob-zoom">' + btn('zoom', '+', 1.25) + btn('zoom', '−', 0.8) + btn('stred', '◎') + '</div>' +
       '<div class="ob-stav">Záznamů: ' + ids.size + ', propojení: ' + E.length + '. Poslední změna: ' + new Date(Math.max(...zaznamy.map(o => Date.parse(o.upraveno)))).toLocaleString('cs-CZ') + '</div></div>' +
       '<aside class="ob-side" style="--c:' + BARVA[z.typ] + '">' + (z.fotky[0] ? foto(z.fotky[0]) : '') + '<h2>' + esc(z.nazev) + '</h2><div class="ob-m">' + JEDEN[z.typ] + ', ' + OV[z.overeni] + '</div><p>' + esc(z.poznamky.slice(0, 180)) + '</p>' +
@@ -340,10 +388,11 @@ function client(admin) {
   }
 
   function formular(z) {
+    formular.pripojit = '';
     fotky = [...(z.fotky || [])];
     const pole = (id, label, v) => '<label>' + label + '<input type="text" id="' + id + '" value="' + esc(v) + '"></label>';
     root.innerHTML = '<div class="ob-f">' + pole('nazev', 'Jméno nebo název', z.nazev) + pole('kat', 'Kategorie', z.kategorie) + pole('stit', 'Štítky (oddělené čárkou)', (z.stitky || []).join(', ')) +
-      '<label>Ověření<select id="over">' + opts(OV, z.overeni) + '</select></label><label>Poznámky (kontakty, zaměstnání, zdroj)<textarea id="pozn" rows="8">' + esc(z.poznamky) + '</textarea></label>' +
+      (['info', 'udalost'].includes(z.typ) ? '<label>Datum<input type="date" id="dat" value="' + esc(z.datum) + '"></label>' + pole('zdroj', 'Zdroj', z.zdroj) : '') + '<label>Ověření<select id="over">' + opts(OV, z.overeni) + '</select></label><label>Poznámky (kontakty, zaměstnání, zdroj)<textarea id="pozn" rows="8">' + esc(z.poznamky) + '</textarea></label>' +
       '<label>Fotografie<input type="file" id="soubory" accept="image/*" multiple></label><div id="nahledy"></div><div>' + btn('ulozit', 'Uložit záznam', z.id) + ' ' + btn('zrus', 'Zahodit změny') + '</div></div>';
     const nahledy = () => { document.getElementById('nahledy').innerHTML = fotky.map((f, i) => foto(f) + btn('bezfoto', 'Odebrat', i)).join(''); };
     nahledy();
@@ -368,6 +417,13 @@ function client(admin) {
     if (act === 'zpet') { location.hash = ''; }
     if (act === 'zrus') { formular.pripojit = ''; show(); }
     if (act === 'detail') location.hash = arg;
+    if (act === 'spis') location.hash = 'd/' + arg;
+    if (act === 'udal') { formular({ typ: 'udalost' }); formular.pripojit = arg; }
+    if (act === 'tisk') print();
+    if (act === 'spisuloz') {
+      const d = await api('/spis', 'POST', { id: arg, upraveno: get(arg).upraveno, priorita: val('sprio'), status: val('sstav'), zavery: val('szav') });
+      if (d.ok) load();
+    }
     if (act === 'note') { formular({ typ: 'info' }); formular.pripojit = arg; }
     if (act === 'zoom') mapa.zoom(Number(arg));
     if (act === 'stred') { rucne.clear(); Object.assign(pohled, { x: 0, y: 0, k: 0 }); seznam(); }
@@ -377,11 +433,11 @@ function client(admin) {
     if (act === 'bezfoto') { fotky.splice(Number(arg), 1); formular.nahledy(); }
     if (act === 'ulozit') {
       const z = formular.puvodni;
-      const d = await api('/zaznam', 'POST', { id: z.id, typ: z.typ, upraveno: z.upraveno, nazev: val('nazev'), kategorie: val('kat'), stitky: val('stit'), overeni: val('over'), poznamky: val('pozn'), fotky });
+      const d = await api('/zaznam', 'POST', { id: z.id, typ: z.typ, upraveno: z.upraveno, nazev: val('nazev'), kategorie: val('kat'), stitky: val('stit'), overeni: val('over'), poznamky: val('pozn'), datum: document.getElementById('dat') ? val('dat') : '', zdroj: document.getElementById('zdroj') ? val('zdroj') : '', fotky });
       if (d.ok) {
-        if (formular.pripojit) await api('/vazba', 'POST', { a: d.id, b: formular.pripojit, typ: 'poznámka' });
-        formular.pripojit = '';
-        location.hash = d.id; load();
+        if (formular.pripojit) await api('/vazba', 'POST', { a: d.id, b: formular.pripojit, typ: z.typ === 'udalost' ? 'událost' : 'poznámka' });
+        if (!formular.pripojit) location.hash = d.id;
+        formular.pripojit = ''; load();
       }
     }
     if (act === 'propojit') {
