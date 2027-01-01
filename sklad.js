@@ -10,8 +10,145 @@ const { baseStyles, ledgerEmpty } = require('../styles');
 const { renderNav } = require('../nav');
 const { getSkladTabsForUser, canManageCenik, departmentLabel } = require('../roles');
 
+
+// ── SDÍLENÝ RENDER SEZNAMU ZÁSOB (server i klient — na klienta se posílá přes toString()) ──
+// Barva podle prahu nízké zásoby: červená < práh, oranžová < 2× práh, jinak zelená.
+// Pruh je v měřítku 4× práh (značka prahu je na 25 %), takže je čitelný pro všechny položky.
+function skladListHtml(obj, o) {
+  o = o || {};
+  var esc = function (s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+  var prah = Number(o.prah) > 0 ? Number(o.prah) : 0;
+  var scale = prah * 4;
+  var entries = Object.entries(obj || {}).map(function (e) { return [e[0], Number(e[1])]; }).filter(function (e) { return isFinite(e[1]); });
+  var live = entries.filter(function (e) { return e[1] > 0; });
+  var soldOut = entries.filter(function (e) { return e[1] === 0; });
+  var unit = o.jednotka === 'sacku' ? ' sáčků' : ' ks';
+  var row = function (item, qty) {
+    var lvl = 'ok', badge = '';
+    if (prah) {
+      if (qty < prah) { lvl = 'crit'; badge = qty === 0 ? 'Vyprodáno' : 'Nízká zásoba'; }
+      else if (qty < prah * 2) { lvl = 'warn'; badge = 'Dochází'; }
+    }
+    var pct = prah ? Math.max(qty > 0 ? 3 : 0, Math.min(100, Math.round(qty / scale * 100))) : 0;
+    var hodnota = o.ceny && o.ceny[item] ? qty * o.ceny[item].prodej : null;
+    var bar = prah
+      ? '<div class="sk-bar sk-' + lvl + '" role="meter" aria-label="Zásoba ' + esc(item) + '" aria-valuemin="0" aria-valuemax="' + scale + '" aria-valuenow="' + qty + '" title="Práh nízké zásoby: ' + prah + '"><i style="width:' + pct + '%"></i><b></b></div>'
+      : '';
+    return '<div class="sklad-row sk-row sk-' + lvl + (prah ? ' sk-has-bar' : '') + '"><span>' + esc(item) + (badge ? ' <span class="sk-badge">' + badge + '</span>' : '') + '</span>' +
+      '<span>' + qty + unit + (hodnota ? ' <em>$' + hodnota + '</em>' : '') + '</span>' + bar + '</div>';
+  };
+  if (!live.length && !soldOut.length) return o.empty || '';
+  var html = live.length ? live.map(function (e) { return row(e[0], e[1]); }).join('') : (o.empty || '');
+  if (soldOut.length) html += '<details class="sk-soldout"><summary>Vyprodané (' + soldOut.length + ')</summary>' + soldOut.map(function (e) { return row(e[0], e[1]); }).join('') + '</details>';
+  return html;
+}
+
+// ── GRAF VÝVOJE ZÁSOB (čisté SVG, bez knihoven) — posílá se na klienta jako text ──
+const SK_CHART_JS = `
+(function(){
+  if(!document.getElementById('skChart')) return;
+  var sec='weed', days=30, item='', data=null, seq=0, reloadT=null;
+  function $(id){return document.getElementById(id);}
+  function fmt(n){return Math.round(n).toLocaleString('cs-CZ');}
+  function fd(k){var p=k.split('-');return (+p[2])+'. '+(+p[1])+'.';}
+  function nice(x){var e=Math.pow(10,Math.floor(Math.log(x)/Math.LN10));var f=x/e;return (f<=1?1:f<=2?2:f<=5?5:10)*e;}
+  function msg(t){$('skChartBody').innerHTML='<div class="ledger-empty compact"><div class="ledger-empty-text">'+t+'</div></div>';$('skChartFoot').textContent='';}
+  function load(){
+    var my=++seq;
+    return fetch('/api/sklad/history?days='+days,{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
+      if(my!==seq) return;
+      if(!d.ok){msg('Historii se nepodařilo načíst');return;}
+      data=d; fillItems(); draw();
+    }).catch(function(){msg('Historii se nepodařilo načíst');});
+  }
+  function fillItems(){
+    var sel=$('skChartItem'), s=data.sections[sec], cur=item;
+    var names=Object.keys(s.items).sort(function(a,b){return a.localeCompare(b,'cs');});
+    sel.innerHTML='';
+    var o=document.createElement('option');o.value='';o.textContent='Celkem';sel.appendChild(o);
+    names.forEach(function(n){var op=document.createElement('option');op.value=n;op.textContent=n;sel.appendChild(op);});
+    if(cur && s.items[cur]) sel.value=cur; else {item='';sel.value='';}
+  }
+  function draw(){
+    if(!data) return;
+    var s=data.sections[sec], vals=item?(s.items[item]||[]):s.total, dates=data.dates, n=vals.length;
+    var idx=[];for(var i=0;i<n;i++) if(vals[i]!==null) idx.push(i);
+    if(!idx.length){msg('Historie této sekce se začala zaznamenávat teprve teď — první body se objeví po dalším zápisu do skladu.');return;}
+    var prah=item?(Number((data.prahy||{})[sec])||0):0;
+    var W=720,H=250,L=48,R=16,T=18,B=28;
+    var mx=0;idx.forEach(function(i){if(vals[i]>mx)mx=vals[i];});if(prah>mx)mx=prah;mx=Math.max(mx*1.1,4);
+    var step=nice(mx/4), top=Math.ceil(mx/step)*step;
+    function X(i){return L+(n===1?0:(i/(n-1))*(W-L-R));}
+    function Y(v){return T+(1-v/top)*(H-T-B);}
+    var grid='';
+    for(var v=0;v<=top+0.0001;v+=step){grid+='<line class="sk-grid" x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(v)+'" y2="'+Y(v)+'"/><text class="sk-ax" x="'+(L-8)+'" y="'+(Y(v)+4)+'" text-anchor="end">'+fmt(v)+'</text>';}
+    var ticks=Math.min(6,n), xl='';
+    for(var t=0;t<ticks;t++){var ii=Math.round(t*(n-1)/Math.max(ticks-1,1));xl+='<text class="sk-ax" x="'+X(ii)+'" y="'+(H-8)+'" text-anchor="'+(t===0?'start':t===ticks-1?'end':'middle')+'">'+fd(dates[ii])+'</text>';}
+    var line='',first=idx[0],last=idx[idx.length-1];
+    idx.forEach(function(i,k){line+=(k?'L':'M')+X(i).toFixed(1)+' '+Y(vals[i]).toFixed(1)+' ';});
+    var area=line+'L'+X(last).toFixed(1)+' '+Y(0)+' L'+X(first).toFixed(1)+' '+Y(0)+' Z';
+    var th='',marks='';
+    if(prah){
+      th='<line class="sk-th" x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(prah)+'" y2="'+Y(prah)+'"/><text class="sk-th-t" x="'+(W-R)+'" y="'+(Y(prah)-5)+'" text-anchor="end">Práh '+fmt(prah)+'</text>';
+      idx.forEach(function(i){if(vals[i]<prah) marks+='<circle class="sk-low" cx="'+X(i).toFixed(1)+'" cy="'+Y(vals[i]).toFixed(1)+'" r="3"/>';});
+    }
+    $('skChartBody').innerHTML='<svg class="sk-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Graf vývoje zásob">'
+      +'<defs><linearGradient id="skGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style="stop-color:var(--sec);stop-opacity:.34"/><stop offset="100%" style="stop-color:var(--sec);stop-opacity:0"/></linearGradient></defs>'
+      +grid+xl+th+'<path d="'+area+'" fill="url(#skGrad)"/><path class="sk-line" d="'+line+'"/>'+marks
+      +'<g id="skHover" style="display:none"><line class="sk-guide" id="skGuide" y1="'+T+'" y2="'+(H-B)+'"/><circle class="sk-dot" id="skDot" r="4.5"/></g>'
+      +'<rect id="skHit" x="'+L+'" y="'+T+'" width="'+(W-L-R)+'" height="'+(H-T-B)+'" fill="transparent"/></svg><div class="sk-tip" id="skTip" style="display:none"></div>';
+    var hit=$('skHit'), hv=$('skHover'), tip=$('skTip');
+    function move(e){
+      var svg=hit.ownerSVGElement, r=svg.getBoundingClientRect(), x=(e.clientX-r.left)/r.width*W;
+      var i=Math.round((x-L)/(W-L-R)*(n-1)); i=Math.max(first,Math.min(last,i));
+      if(vals[i]===null) return;
+      hv.style.display='';
+      var gx=X(i);$('skGuide').setAttribute('x1',gx);$('skGuide').setAttribute('x2',gx);
+      $('skDot').setAttribute('cx',gx);$('skDot').setAttribute('cy',Y(vals[i]));
+      var prev=i>first?vals[i-1]:null, diff=prev===null?'':(vals[i]-prev);
+      tip.textContent='';
+      var b=document.createElement('b');b.textContent=fmt(vals[i]);
+      var sp=document.createElement('span');sp.textContent=fd(dates[i])+(diff!==''&&diff!==0?'  ('+(diff>0?'+':'')+fmt(diff)+')':'');
+      tip.appendChild(b);tip.appendChild(sp);tip.style.display='';
+      var pc=gx/W*100;tip.style.left=Math.min(Math.max(pc,10),88)+'%';
+    }
+    hit.addEventListener('pointermove',move);hit.addEventListener('pointerdown',move);
+    hit.addEventListener('pointerleave',function(){hv.style.display='none';tip.style.display='none';});
+    var cur=vals[last],start=vals[first],mn=Infinity,mxv=-Infinity;idx.forEach(function(i){if(vals[i]<mn)mn=vals[i];if(vals[i]>mxv)mxv=vals[i];});
+    var ch=cur-start, foot='Aktuálně <b>'+fmt(cur)+'</b> · za období <b>'+(ch>0?'+':'')+fmt(ch)+'</b> · min <b>'+fmt(mn)+'</b> · max <b>'+fmt(mxv)+'</b>';
+    if(data.status && data.status[sec]!=='ok' && s.firstKnown) foot+='<span class="sk-note">Starší historii se z tabulky nepodařilo spolehlivě dopočítat — graf se plní od '+fd(s.firstKnown)+'.</span>';
+    $('skChartFoot').innerHTML=foot;
+  }
+  function seg(id,attr,cb){
+    var box=$(id);box.addEventListener('click',function(e){
+      var b=e.target.closest('button');if(!b)return;
+      box.querySelectorAll('button').forEach(function(x){x.classList.toggle('active',x===b);});
+      cb(b.getAttribute(attr));
+    });
+  }
+  seg('skChartSec','data-sec',function(v){sec=v;item='';if(data){fillItems();draw();}});
+  seg('skChartRange','data-days',function(v){days=parseInt(v);load();});
+  $('skChartItem').addEventListener('change',function(){item=this.value;draw();});
+  window.SkChart={reload:function(){clearTimeout(reloadT);reloadT=setTimeout(load,1200);}};
+  setTimeout(load,400);
+})();
+`;
+
+// Ikony do statistik v hlavičce (jednoduché linkové SVG)
+const SK_IC = {
+  usd: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M14.5 9.2c-.5-.8-1.4-1.2-2.5-1.2-1.4 0-2.5.8-2.5 1.9 0 2.6 5 1.3 5 3.9 0 1.1-1.1 2-2.5 2-1.2 0-2.1-.5-2.6-1.3M12 6.5V8m0 8v1.5"/></svg>',
+  pesos: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M9 17V7h3.2a2.6 2.6 0 010 5.2H9M7.5 10h6.5M7.5 12.2h6.5"/></svg>',
+  weed: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 21V11m0 0c0-4 2-6.5 6-7-.2 4-2 6.5-6 7zm0 0c0-4-2-6.5-6-7 .2 4 2 6.5 6 7zm0 5c0-3-1.5-4.5-4.5-5 .2 3 1.5 4.5 4.5 5zm0 0c0-3 1.5-4.5 4.5-5-.2 3-1.5 4.5-4.5 5z"/></svg>',
+  drogy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 3h6M10 3v6l-5 9a2 2 0 001.8 3h10.4a2 2 0 001.8-3l-5-9V3M7.5 15h9"/></svg>',
+  chemky: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 3h8v3l-1 1v3.5l3.8 6.8a2 2 0 01-1.7 3H6.9a2 2 0 01-1.7-3L9 10.5V7L8 6V3z"/></svg>',
+  hodnota: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 17l5-5 4 4 8-9M15 7h5v5"/></svg>',
+};
+
 function renderDashboard(req, data) {
   const { zbrane, weed, drogy, chemky, ucet, recentUcet, cenik, katalog } = data;
+  const cnt = {};
+  [['zbrane', zbrane], ['weed', weed], ['drogy', drogy], ['chemky', chemky]].forEach(([k, o]) => { cnt[k] = Object.values(o || {}).filter((q) => Number(q) > 0).length; });
+  const PRAHY = Object.assign({ zbrane: 5, weed: 20, drogy: 10, chemky: 10 }, data.prahy || {});
   const icName = req.session.icName;
   const accessLevel = req.session.accessLevel || 3;
   const department = req.session.department || null;
@@ -34,17 +171,9 @@ function renderDashboard(req, data) {
       </div>`
     : `<div class="cenik-row cenik-row-static"><span>${esc(row.label)}</span><span class="cenik-cena">${esc(row.cena)}</span></div>`;
 
-  const formatSklad = (obj, ceny, jsouSacky) => {
-    const entries = Object.entries(obj).filter(([,q]) => q > 0);
-    if (!entries.length) return ledgerEmpty('Sklad prázdný', true);
-    return entries.map(([item, qty]) => {
-      if (jsouSacky) {
-        const hodnota = ceny && ceny[item] ? qty * ceny[item].prodej : null;
-        return `<div class="sklad-row"><span>${item}</span><span>${qty} sáčků${hodnota ? ` <em>$${hodnota}</em>` : ''}</span></div>`;
-      }
-      return `<div class="sklad-row"><span>${item}</span><span>${qty} ks</span></div>`;
-    }).join('');
-  };
+  const formatSklad = (obj, ceny, jsouSacky, sekce) => skladListHtml(obj, {
+    prah: PRAHY[sekce], ceny, jednotka: jsouSacky ? 'sacku' : 'ks', empty: ledgerEmpty('Sklad prázdný', true),
+  });
 
   const formatUcet = (rows) => {
     if (!rows.length) return ledgerEmpty('Žádné záznamy', true);
@@ -54,11 +183,11 @@ function renderDashboard(req, data) {
       const symbol = valuta === 'USD' ? 'SAD ' : '₱';
       return `<div class="sklad-row">
         <span style="display:flex;align-items:center;gap:0.6rem">
-          <span style="width:4px;height:4px;background:${isIn?'#7BD69B':'var(--oxblood-bright)'};flex-shrink:0"></span>
+          <span style="width:4px;height:4px;background:${isIn?'#7BD69B':'#E8706A'};flex-shrink:0"></span>
           ${pozn||'—'}
         </span>
-        <span style="color:${isIn?'#7BD69B':'var(--oxblood-bright)'}">
-          ${symbol}${castka} <em style="color:var(--ivory-faint);font-style:normal;font-size:0.8em">${valuta.replace('USD','SAD')}</em>
+        <span style="color:${isIn?'#7BD69B':'#E8706A'}">
+          ${isIn?'+':'−'} ${symbol}${castka} <em style="color:var(--ivory-faint);font-style:normal;font-size:0.8em">${valuta.replace('USD','SAD')}</em>
         </span>
       </div>`;
     }).join('');
@@ -115,6 +244,45 @@ function renderDashboard(req, data) {
 
     .sklad-clock{font-family:var(--font-mono);font-size:1.1rem;color:var(--ivory-dim);letter-spacing:0.08em}
     .sklad-clock-date{font-family:var(--font-label);font-size:0.64rem;color:var(--ivory-faint);letter-spacing:0.04em;text-transform:uppercase;margin-top:0.3rem}
+
+    /* ── ZÁSOBY: barevné ukazatele podle prahu ── */
+    .sk-row.sk-has-bar{flex-wrap:wrap;row-gap:0.45rem}
+    .sk-bar{flex:0 0 100%;height:6px;border-radius:4px;background:var(--border);position:relative}
+    .sk-bar i{display:block;height:100%;border-radius:4px;background:var(--sk-c);transition:width .5s cubic-bezier(.4,0,.2,1)}
+    .sk-bar b{position:absolute;left:25%;top:-3px;bottom:-3px;width:1px;background:var(--ivory-faint);opacity:.65}
+    .sk-ok{--sk-c:#6FCB8E}.sk-warn{--sk-c:#E3B04B}.sk-crit{--sk-c:#E0645C}
+    body.light .sk-ok{--sk-c:#2F8A52}body.light .sk-warn{--sk-c:#A8690F}body.light .sk-crit{--sk-c:#B8372F}
+    .sk-badge{font-family:var(--font-label);font-size:0.7rem;letter-spacing:0.03em;text-transform:uppercase;padding:0.05rem 0.5rem;border-radius:99px;margin-left:0.5rem;color:var(--sk-c);border:1px solid var(--sk-c);white-space:nowrap}
+    .sk-soldout{margin-top:0.7rem}
+    .sk-soldout summary{cursor:pointer;font-family:var(--font-label);font-size:0.78rem;color:var(--ivory-faint);padding:0.4rem 0.2rem}
+    .sk-soldout[open] summary{color:var(--ivory-dim)}
+
+    /* ── GRAF VÝVOJE ZÁSOB ── */
+    .sk-chart{margin:2.4rem 0 0}
+    .sk-chart-head{display:flex;flex-wrap:wrap;align-items:center;gap:0.8rem 1.2rem;margin-bottom:1rem}
+    .sk-chart-title{font-family:var(--font-display);font-size:1.3rem;font-weight:600;color:var(--ivory);margin-right:auto}
+    .sk-chart-ctrl{display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center}
+    .sk-chart select{background:var(--input-bg);color:var(--ivory);border:1px solid var(--border-brass);border-radius:var(--radius-sm);padding:0.4rem 0.6rem;font-size:0.85rem;max-width:200px}
+    .sk-seg{display:inline-flex;border:1px solid var(--border-brass);border-radius:var(--radius-sm);overflow:hidden}
+    .sk-seg button{background:transparent;color:var(--ivory-dim);border:0;padding:0.4rem 0.8rem;font-family:var(--font-label);font-size:0.8rem;cursor:pointer}
+    .sk-seg button + button{border-left:1px solid var(--border-brass)}
+    .sk-seg button.active{background:var(--oxblood-faint);color:var(--sec,var(--oxblood-bright))}
+    .sk-seg button:focus-visible{outline-offset:-2px}
+    .sk-chart-body{position:relative;min-height:120px}
+    .sk-svg{width:100%;height:auto;display:block;touch-action:pan-y}
+    .sk-grid{stroke:var(--border);stroke-width:1}
+    .sk-ax{fill:var(--ivory-faint);font-size:11px;font-family:var(--font-body)}
+    .sk-line{fill:none;stroke:var(--sec,var(--oxblood-bright));stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round}
+    .sk-th{stroke:#E0645C;stroke-width:1.2;stroke-dasharray:5 4}
+    .sk-th-t{fill:#E0645C;font-size:11px;font-family:var(--font-body)}
+    .sk-low{fill:#E0645C}
+    .sk-guide{stroke:var(--ivory-faint);stroke-width:1;stroke-dasharray:3 3}
+    .sk-dot{fill:var(--sec,var(--oxblood-bright));stroke:var(--noir);stroke-width:2}
+    .sk-tip{position:absolute;top:6px;transform:translateX(-50%);background:var(--panel3);border:1px solid var(--border-brass);border-radius:var(--radius-sm);padding:0.35rem 0.7rem;pointer-events:none;display:flex;gap:0.6rem;align-items:baseline;font-size:0.8rem;color:var(--ivory-dim);white-space:nowrap;box-shadow:var(--shadow-card)}
+    .sk-tip b{font-size:1rem;color:var(--ivory)}
+    .sk-chart-foot{margin-top:0.8rem;font-size:0.82rem;color:var(--ivory-dim)}
+    .sk-chart-foot b{color:var(--ivory)}
+    .sk-note{display:block;margin-top:0.35rem;color:var(--ivory-faint);font-size:0.78rem}
 
     /* ── TALLY STRIP ── */
     .tally-strip{
@@ -330,52 +498,55 @@ function renderDashboard(req, data) {
   ${renderNav(req, 'sklad')}
   <main>
 
-    <div class="sklad-opener">
-      <div>
-        <div class="sklad-opener-tag">Centrální sklad organizace</div>
-        <h1>Vítej, ${icName}</h1>
-        <p>${memberOnly ? 'Zde najdeš svůj týdenní Reserve Fund a aktuální ceník organizace.' : 'Eviduj pohyb zbraní, weedu, drog, chemikálií, financí a směn. Každý zápis se ihned promítne do tabulky a odešle na Discord.'}</p>
+    <div class="page-header sk-hero">
+      <div class="sk-hero-main">
+        <div class="page-label">Centrální sklad organizace</div>
+        <h1 class="page-title">Sklad</h1>
+        <p class="page-sub">Vítej, ${icName}. ${memberOnly ? 'Zde najdeš svůj týdenní Reserve Fund a aktuální ceník organizace.' : 'Eviduj pohyb zbraní, weedu, drog, chemikálií, financí a směn — každý zápis se ihned promítne do tabulky a odešle na Discord.'}</p>
+        <div class="sk-clock-row"><span class="sklad-clock" id="live-clock">--:--:--</span><span class="sklad-clock-date" id="live-date"></span></div>
       </div>
-      <div style="text-align:right;flex-shrink:0">
-        <div class="sklad-clock" id="live-clock">--:--:--</div>
-        <div class="sklad-clock-date" id="live-date"></div>
-      </div>
+      ${!memberOnly ? `
+      <div class="sk-stats" id="tallyStrip">
+        <div class="tally-cell">
+          <div class="tally-cell-ic">${SK_IC.usd}</div>
+          <div class="tally-cell-label">Zůstatek SAD</div>
+          <div class="tally-cell-val" id="tally-usd">$${ucet.usd.toLocaleString('cs-CZ')}</div>
+        </div>
+        <div class="tally-cell">
+          <div class="tally-cell-ic">${SK_IC.pesos}</div>
+          <div class="tally-cell-label">Pesos</div>
+          <div class="tally-cell-val" id="tally-pesos">₱${ucet.pesos.toLocaleString('cs-CZ')}</div>
+        </div>
+        <div class="tally-cell">
+          <div class="tally-cell-ic">${SK_IC.hodnota}</div>
+          <div class="tally-cell-label">Hodnota weedu</div>
+          <div class="tally-cell-val" id="tally-weed-value">$${totalValue.toLocaleString('cs-CZ')}</div>
+        </div>
+        <div class="tally-cell">
+          <div class="tally-cell-ic">${SK_IC.weed}</div>
+          <div class="tally-cell-label">Weed</div>
+          <div class="tally-cell-val" id="tally-weed">${totalWeedSacky} sáčků</div>
+        </div>
+        <div class="tally-cell">
+          <div class="tally-cell-ic">${SK_IC.drogy}</div>
+          <div class="tally-cell-label">Drogy</div>
+          <div class="tally-cell-val" id="tally-drogy">${totalDrogySacky} sáčků</div>
+        </div>
+        <div class="tally-cell">
+          <div class="tally-cell-ic">${SK_IC.chemky}</div>
+          <div class="tally-cell-label">Chemikálie</div>
+          <div class="tally-cell-val" id="tally-chemky">${Object.values(chemky||{}).filter(q=>q>0).reduce((a,b)=>a+b,0)} ks</div>
+        </div>
+      </div>` : ''}
     </div>
 
     ${!memberOnly ? `
-    <!-- Tally strip -->
-    <div class="tally-strip" id="tallyStrip">
-      <div class="tally-cell">
-        <div class="tally-cell-label">Zůstatek SAD</div>
-        <div class="tally-cell-val" style="color:var(--brass-bright)" id="tally-usd">$${ucet.usd.toLocaleString('cs-CZ')}</div>
-      </div>
-      <div class="tally-cell">
-        <div class="tally-cell-label">Pesos</div>
-        <div class="tally-cell-val" id="tally-pesos">₱${ucet.pesos.toLocaleString('cs-CZ')}</div>
-      </div>
-      <div class="tally-cell">
-        <div class="tally-cell-label">Weed</div>
-        <div class="tally-cell-val" id="tally-weed" style="color:#8AAE5E">${totalWeedSacky} sáčků</div>
-      </div>
-      <div class="tally-cell">
-        <div class="tally-cell-label">Drogy</div>
-        <div class="tally-cell-val" id="tally-drogy" style="color:var(--oxblood-bright)">${totalDrogySacky} sáčků</div>
-      </div>
-      <div class="tally-cell">
-        <div class="tally-cell-label">Chemikálie</div>
-        <div class="tally-cell-val" id="tally-chemky" style="color:#6FA8C9">${Object.values(chemky||{}).filter(q=>q>0).reduce((a,b)=>a+b,0)} ks</div>
-      </div>
-      <div class="tally-cell">
-        <div class="tally-cell-label">Hodnota weedu</div>
-        <div class="tally-cell-val" id="tally-weed-value" style="color:var(--brass)">$${totalValue.toLocaleString('cs-CZ')}</div>
-      </div>
-    </div>
-
-    <div style="font-family:var(--font-mono);font-size:0.72rem;color:var(--ivory-dim);margin:-1.4rem 0 2rem;padding:0.8rem 1.1rem;border:1px solid var(--border-brass);background:var(--brass-faint)">
+    <div class="sk-unitnote">
       <strong style="color:var(--brass-bright)">Jednotky skladu:</strong> Weed a drogy se do skladu zapisují přímo v <strong>sáčcích</strong> — ceny (výroba/prodej) jsou stanovené za 1 sáček.
       &ensp;·&ensp; Weed: <strong style="color:#8AAE5E" id="unit-summary-weed">${totalWeedSacky} sáčků</strong>
       &ensp;·&ensp; Drogy: <strong style="color:var(--oxblood-bright)" id="unit-summary-drogy">${totalDrogySacky} sáčků</strong>
     </div>
+
     ` : ''}
 
     <!-- ── TAB SHELL ── -->
@@ -398,6 +569,7 @@ function renderDashboard(req, data) {
               <div class="sklad-sidebar-label">${s.label}</div>
               <div class="sklad-sidebar-sub">${s.sub}</div>
             </div>
+            ${cnt[s.id] != null ? `<span class="sklad-sidebar-count" id="cnt-${s.id}">${cnt[s.id]}</span>` : ''}
           </div>`).join('')}
         ${sekceMetaSecondaryVisible.length ? `
         <div class="sklad-sidebar-more-toggle" id="skladMoreToggle" onclick="skladToggleMore()">
@@ -412,6 +584,7 @@ function renderDashboard(req, data) {
               <div class="sklad-sidebar-label">${s.label}</div>
               <div class="sklad-sidebar-sub">${s.sub}</div>
             </div>
+            ${cnt[s.id] != null ? `<span class="sklad-sidebar-count" id="cnt-${s.id}">${cnt[s.id]}</span>` : ''}
           </div>`).join('')}
         </div>` : ''}
         `}
@@ -517,7 +690,8 @@ function renderDashboard(req, data) {
             <div class="panel-split">
               <div>
                 <div class="panel-list-label">Stav skladu</div>
-                <div id="stock-list-zbrane">${formatSklad(zbrane, null)}</div>
+                <label class="ls-search sk-filter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" data-filter="stock-list-zbrane" placeholder="Hledat položku…" autocomplete="off"></label>
+                <div id="stock-list-zbrane">${formatSklad(zbrane, null, false, 'zbrane')}</div>
               </div>
               <div>
                 <div class="fav-chips" id="zbrane-chips"></div>
@@ -547,7 +721,8 @@ function renderDashboard(req, data) {
             <div class="panel-split">
               <div>
                 <div class="panel-list-label">Stav skladu</div>
-                <div id="stock-list-weed">${formatSklad(weed, new Proxy({},{get:()=>({prodej:150})}), true)}</div>
+                <label class="ls-search sk-filter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" data-filter="stock-list-weed" placeholder="Hledat položku…" autocomplete="off"></label>
+                <div id="stock-list-weed">${formatSklad(weed, new Proxy({},{get:()=>({prodej:150})}), true, 'weed')}</div>
               </div>
               <div>
                 <div class="fav-chips" id="weed-chips"></div>
@@ -687,7 +862,8 @@ function renderDashboard(req, data) {
             <div class="panel-split">
               <div>
                 <div class="panel-list-label">Stav skladu</div>
-                <div id="stock-list-drogy">${formatSklad(drogy, null, true)}</div>
+                <label class="ls-search sk-filter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" data-filter="stock-list-drogy" placeholder="Hledat položku…" autocomplete="off"></label>
+                <div id="stock-list-drogy">${formatSklad(drogy, null, true, 'drogy')}</div>
               </div>
               <div>
                 <div class="fav-chips" id="drogy-chips"></div>
@@ -713,7 +889,8 @@ function renderDashboard(req, data) {
             <div class="panel-split">
               <div>
                 <div class="panel-list-label">Stav skladu</div>
-                <div id="stock-list-chemky">${formatSklad(chemky||{}, null)}</div>
+                <label class="ls-search sk-filter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" data-filter="stock-list-chemky" placeholder="Hledat položku…" autocomplete="off"></label>
+                <div id="stock-list-chemky">${formatSklad(chemky||{}, null, false, 'chemky')}</div>
               </div>
               <div>
                 <div class="fav-chips" id="chemky-chips"></div>
@@ -794,6 +971,26 @@ function renderDashboard(req, data) {
 
       </div>
     </div>
+
+    ${!memberOnly ? `
+    <!-- ── GRAF VÝVOJE ZÁSOB ── -->
+    <div class="panel-card sk-chart" id="skChart">
+      <div class="sk-chart-head">
+        <div class="sk-chart-title">Vývoj zásob</div>
+        <div class="sk-seg" id="skChartSec" role="group" aria-label="Sekce">
+          <button type="button" data-sec="weed" class="active">Weed</button><button type="button" data-sec="drogy">Drogy</button><button type="button" data-sec="chemky">Chemky</button><button type="button" data-sec="zbrane">Zbraně</button>
+        </div>
+        <div class="sk-chart-ctrl">
+          <select id="skChartItem" aria-label="Položka"><option value="">Celkem</option></select>
+          <div class="sk-seg" id="skChartRange" role="group" aria-label="Období">
+            <button type="button" data-days="7">7 dní</button><button type="button" data-days="30" class="active">30 dní</button><button type="button" data-days="90">90 dní</button>
+          </div>
+        </div>
+      </div>
+      <div class="sk-chart-body" id="skChartBody"><div class="ledger-loading">Načítám historii…</div></div>
+      <div class="sk-chart-foot" id="skChartFoot"></div>
+    </div>
+    ` : ''}
   </main>
 
   <!-- MODAL: Spravovat položky katalogu -->
@@ -960,16 +1157,11 @@ function renderDashboard(req, data) {
     document.addEventListener('keydown',(e)=>{if(e.key==='Escape')closeModal();});
 
     // ── TICHÝ REFRESH DAT SKLADU (místo location.reload()) ─────────────────
-    function fmtSklad(obj, ceny, jsouSacky){
-      const entries=Object.entries(obj).filter(([,q])=>q>0);
-      if(!entries.length) return ledgerEmptyHTML('Sklad prázdný', true);
-      return entries.map(([item,qty])=>{
-        if(jsouSacky){
-          const hodnota=ceny&&ceny[item]?qty*ceny[item].prodej:null;
-          return '<div class="sklad-row"><span>'+item+'</span><span>'+qty+' sáčků'+(hodnota?' <em>$'+hodnota+'</em>':'')+'</span></div>';
-        }
-        return '<div class="sklad-row"><span>'+item+'</span><span>'+qty+' ks</span></div>';
-      }).join('');
+    // Sdílený render seznamu zásob (stejný kód jako na serveru) + prahy nízké zásoby
+    ${skladListHtml.toString()}
+    let SKLAD_PRAHY=${JSON.stringify(PRAHY)};
+    function fmtSklad(obj, ceny, jsouSacky, sekce){
+      return skladListHtml(obj,{prah:SKLAD_PRAHY[sekce],ceny:ceny,jednotka:jsouSacky?'sacku':'ks',empty:ledgerEmptyHTML('Sklad prázdný', true)});
     }
     const WEED_PRICE_MAP=new Proxy({},{get:()=>({prodej:150})});
     async function refreshSkladData(){
@@ -977,18 +1169,21 @@ function renderDashboard(req, data) {
         const res=await fetch('/api/sklad/summary',{cache:'no-store'});
         const d=await res.json();
         if(!d.ok)return;
-        const zb=document.getElementById('stock-list-zbrane'); if(zb) zb.innerHTML=fmtSklad(d.zbrane,null);
-        const we=document.getElementById('stock-list-weed'); if(we) we.innerHTML=fmtSklad(d.weed,WEED_PRICE_MAP,true);
-        const dr=document.getElementById('stock-list-drogy'); if(dr) dr.innerHTML=fmtSklad(d.drogy,null,true);
-        const ch=document.getElementById('stock-list-chemky'); if(ch) ch.innerHTML=fmtSklad(d.chemky||{},null);
-        if(d.chemky){ Object.assign(VYROBA_STOCK,d.chemky); Object.keys(VYROBA_STOCK).forEach(k=>{ if(!(k in d.chemky)) delete VYROBA_STOCK[k]; }); renderVyrobaStatMax(); renderVyrobaCalc(); }
+        if(d.prahy) SKLAD_PRAHY=Object.assign({},SKLAD_PRAHY,d.prahy);
+        const zb=document.getElementById('stock-list-zbrane'); if(zb) zb.innerHTML=fmtSklad(d.zbrane,null,false,'zbrane');
+        const we=document.getElementById('stock-list-weed'); if(we) we.innerHTML=fmtSklad(d.weed,WEED_PRICE_MAP,true,'weed');
+        const dr=document.getElementById('stock-list-drogy'); if(dr) dr.innerHTML=fmtSklad(d.drogy,null,true,'drogy');
+        const ch=document.getElementById('stock-list-chemky'); if(ch) ch.innerHTML=fmtSklad(d.chemky||{},null,false,'chemky');
+        applyStockFilters();
+        ['zbrane','weed','drogy','chemky'].forEach(function(k){var e=document.getElementById('cnt-'+k),o=d[k]||{};if(e)e.textContent=Object.keys(o).filter(function(n){return Number(o[n])>0;}).length;});
+        if(d.chemky){ Object.assign(VYROBA_STOCK,d.chemky); Object.keys(VYROBA_STOCK).forEach(k=>{ if(!(k in d.chemky)) delete VYROBA_STOCK[k]; }); renderVyrobaStatMax(); renderVyrobaCalc(); renderNakup(); }
         const ucetList=document.getElementById('ucet-recent-list');
         if(ucetList){
           if(!d.recentUcet.length) ucetList.innerHTML=ledgerEmptyHTML('Žádné záznamy', true);
           else ucetList.innerHTML=d.recentUcet.map(function(r){
             const isIn=r[1]==='PŘÍJEM', symbol=r[3]==='USD'?'SAD ':'₱';
-            return '<div class="sklad-row"><span style="display:flex;align-items:center;gap:0.6rem"><span style="width:4px;height:4px;background:'+(isIn?'#7BD69B':'var(--oxblood-bright)')+';flex-shrink:0"></span>'+(r[4]||'—')+'</span>'+
-              '<span style="color:'+(isIn?'#7BD69B':'var(--oxblood-bright)')+'">'+symbol+r[2]+' <em style="color:var(--ivory-faint);font-style:normal;font-size:0.8em">'+r[3].replace('USD','SAD')+'</em></span></div>';
+            return '<div class="sklad-row"><span style="display:flex;align-items:center;gap:0.6rem"><span style="width:4px;height:4px;background:'+(isIn?'#7BD69B':'#E8706A')+';flex-shrink:0"></span>'+(r[4]||'—')+'</span>'+
+              '<span style="color:'+(isIn?'#7BD69B':'#E8706A')+'">'+(isIn?'+ ':'− ')+symbol+r[2]+' <em style="color:var(--ivory-faint);font-style:normal;font-size:0.8em">'+r[3].replace('USD','SAD')+'</em></span></div>';
           }).join('');
         }
         const usdEl=document.getElementById('tally-usd'); if(usdEl) usdEl.textContent='$'+d.ucet.usd.toLocaleString('cs-CZ');
@@ -1006,8 +1201,21 @@ function renderDashboard(req, data) {
         SKLAD_UCET.usd=d.ucet.usd; SKLAD_UCET.pesos=d.ucet.pesos;
         renderSmenaSides();
         loadNejpouzivanejsi();
+        if(window.SkChart) SkChart.reload();
       }catch(e){}
     }
+
+    // Filtr položek zásob (hledání v seznamu; po přerenderování se znovu použije)
+    function applyStockFilters(){
+      document.querySelectorAll('input[data-filter]').forEach(function(inp){
+        var box=document.getElementById(inp.getAttribute('data-filter')); if(!box)return;
+        var q=inp.value.trim().toLowerCase();
+        box.querySelectorAll('.sklad-row').forEach(function(r){r.style.display=(!q||r.textContent.toLowerCase().indexOf(q)>=0)?'':'none';});
+      });
+    }
+    document.addEventListener('input',function(e){if(e.target&&e.target.hasAttribute&&e.target.hasAttribute('data-filter'))applyStockFilters();});
+
+    ${SK_CHART_JS}
 
     // ── VRÁTIT POSLEDNÍ ZÁPIS ZPĚT (undo) ───────────────────────────────────
     function showUndoBar(text){
@@ -1360,29 +1568,58 @@ function renderDashboard(req, data) {
     };
     let bulkSekce='zbrane',bulkTyp='VKLAD';
 
+    // Ručně přepsané počty; bez přepisu platí počet podle receptu × várky.
+    let nakupVlastni={};
     function renderNakup(){
       const box=document.getElementById('nakup-box'),vstup=document.getElementById('vyroba-batches');
       if(!box||!vstup)return;
       const varky=Math.max(1,parseInt(vstup.value)||1);
-      const vypnute=new Set([...box.querySelectorAll('input:not(:checked)')].map(c=>c.value));
-      const soucet={pesos:0,sad:0};
-      box.innerHTML='<strong>Nákup surovin na '+varky+' várek</strong>'+Object.entries(METH_RECIPE.rawPerBatch).map(([item,q])=>{
-        const ks=q*varky,c=vyrobaItemPrice(item),cena=ks*c.cena,on=!vypnute.has(item);
-        if(on)soucet[c.mena]+=cena;
-        return '<div><label><input type="checkbox" value="'+item+'"'+(on?' checked':'')+'> '+item+' × '+ks+'</label><span>'+(c.mena==='sad'?cena+' $':'₱'+cena)+'</span></div>';
-      }).join('')+'<div><span>Celkem</span><span>₱'+soucet.pesos+' + '+soucet.sad+' $</span></div><button type="button" class="btn-submit" id="nakup-btn">Koupit zaškrtnuté a uložit do skladu</button>';
-      box.querySelectorAll('input').forEach(c=>c.onchange=renderNakup);
+      const vypnute=new Set([...box.querySelectorAll('input[type=checkbox]:not(:checked)')].map(c=>c.value));
+      const slovo=varky===1?'várku':varky<5?'várky':'várek';
+      box.innerHTML='<strong>Nákup surovin na '+varky+' '+slovo+'</strong>'+Object.entries(METH_RECIPE.rawPerBatch).map(([item,q])=>{
+        const ks=item in nakupVlastni?nakupVlastni[item]:q*varky;
+        return '<div data-item="'+item+'" style="display:flex;align-items:center;justify-content:space-between;gap:0.6rem;flex-wrap:wrap">'+
+          '<label style="margin:0;flex:1"><input type="checkbox" value="'+item+'"'+(vypnute.has(item)?'':' checked')+'> '+item+
+          ' <small style="opacity:0.65">(skladem '+(VYROBA_STOCK[item]||0)+', recept '+(q*varky)+')</small></label>'+
+          '<input type="number" min="0" max="5000" step="1" value="'+ks+'" aria-label="Počet — '+item+'" style="width:5.5rem;margin:0">'+
+          '<span class="nakup-cena" style="min-width:4.5rem;text-align:right"></span></div>';
+      }).join('')+'<div><span>Celkem</span><span id="nakup-celkem"></span></div>'+
+        '<button type="button" class="quick-btn" id="nakup-reset">Vrátit počty podle receptu</button>'+
+        '<button type="button" class="btn-submit" id="nakup-btn">Koupit zaškrtnuté a uložit do skladu</button>';
+
+      const radky=[...box.querySelectorAll('[data-item]')];
+      const pocet=r=>Number(r.querySelector('input[type=number]').value);
+      const prepocti=()=>{
+        const soucet={pesos:0,sad:0};
+        radky.forEach(r=>{
+          const c=vyrobaItemPrice(r.dataset.item),cena=Math.round(pocet(r)*c.cena*100)/100;
+          r.querySelector('.nakup-cena').textContent=c.mena==='sad'?cena+' $':'₱'+cena;
+          if(r.querySelector('input[type=checkbox]').checked)soucet[c.mena]+=cena;
+        });
+        document.getElementById('nakup-celkem').textContent='₱'+soucet.pesos+' + '+soucet.sad+' $';
+      };
+      radky.forEach(r=>{
+        r.querySelector('input[type=checkbox]').onchange=prepocti;
+        // Nepřekresluje se celý box, aby pole při psaní neztratilo kurzor.
+        r.querySelector('input[type=number]').oninput=()=>{nakupVlastni[r.dataset.item]=r.querySelector('input[type=number]').value;prepocti();};
+      });
+      prepocti();
+
+      document.getElementById('nakup-reset').onclick=()=>{nakupVlastni={};renderNakup();};
       document.getElementById('nakup-btn').onclick=async e=>{
-        const items=[...box.querySelectorAll('input:checked')].map(c=>({polozka:c.value,mnozstvi:METH_RECIPE.rawPerBatch[c.value]*varky,cenaZdroj:'vyrobni'}));
-        if(!items.length)return showToast('Zaškrtni aspoň jednu surovinu',true);
+        // Položky s počtem 0 (nebo prázdným polem) se nekupují.
+        const items=radky.filter(r=>r.querySelector('input[type=checkbox]').checked&&pocet(r)!==0)
+          .map(r=>({polozka:r.dataset.item,mnozstvi:pocet(r),cenaZdroj:'vyrobni'}));
+        if(!items.length)return showToast('Není co koupit — zaškrtni surovinu a zadej počet',true);
+        if(items.some(i=>!Number.isInteger(i.mnozstvi)||i.mnozstvi<0||i.mnozstvi>5000))return showToast('Počet musí být celé číslo od 0 do 5000',true);
         e.target.disabled=true;
         const r=await post('/api/sklad/bulk',{sekce:'chemky',typ:'VKLAD',items});
         e.target.disabled=false;
-        if(r.ok){showToast(r.ucetChyba||'Suroviny koupeny a zapsány',!!r.ucetChyba);refreshSkladData();}
+        if(r.ok){showToast(r.ucetChyba||'Suroviny koupeny a zapsány',!!r.ucetChyba);nakupVlastni={};renderNakup();refreshSkladData();}
         else showToast(r.error,true);
       };
     }
-    document.getElementById('vyroba-batches')?.addEventListener('input',renderNakup);
+    document.getElementById('vyroba-batches')?.addEventListener('input',()=>{nakupVlastni={};renderNakup();});
     setTimeout(renderNakup,0);
 
     function openBulkModal(sekce){
@@ -1818,7 +2055,7 @@ function renderDashboard(req, data) {
       if(!sekce)return;
       const res=await fetch('/api/thresholds',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({sekce,prah})});
       const data=await res.json();
-      if(data.ok)showToast('Práh nízkých zásob uložen');
+      if(data.ok){showToast('Práh nízkých zásob uložen');if(data.prahy)SKLAD_PRAHY=Object.assign({},SKLAD_PRAHY,data.prahy);refreshSkladData();}
       else showToast(data.error||'Chyba',true);
     }
     window.ulozPrah=ulozPrah;
