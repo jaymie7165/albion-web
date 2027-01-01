@@ -183,11 +183,11 @@ function renderDashboard(req, data) {
       const symbol = valuta === 'USD' ? 'SAD ' : '₱';
       return `<div class="sklad-row">
         <span style="display:flex;align-items:center;gap:0.6rem">
-          <span style="width:4px;height:4px;background:${isIn?'#7BD69B':'var(--oxblood-bright)'};flex-shrink:0"></span>
+          <span style="width:4px;height:4px;background:${isIn?'#7BD69B':'#E8706A'};flex-shrink:0"></span>
           ${pozn||'—'}
         </span>
-        <span style="color:${isIn?'#7BD69B':'var(--oxblood-bright)'}">
-          ${symbol}${castka} <em style="color:var(--ivory-faint);font-style:normal;font-size:0.8em">${valuta.replace('USD','SAD')}</em>
+        <span style="color:${isIn?'#7BD69B':'#E8706A'}">
+          ${isIn?'+':'−'} ${symbol}${castka} <em style="color:var(--ivory-faint);font-style:normal;font-size:0.8em">${valuta.replace('USD','SAD')}</em>
         </span>
       </div>`;
     }).join('');
@@ -1176,14 +1176,14 @@ function renderDashboard(req, data) {
         const ch=document.getElementById('stock-list-chemky'); if(ch) ch.innerHTML=fmtSklad(d.chemky||{},null,false,'chemky');
         applyStockFilters();
         ['zbrane','weed','drogy','chemky'].forEach(function(k){var e=document.getElementById('cnt-'+k),o=d[k]||{};if(e)e.textContent=Object.keys(o).filter(function(n){return Number(o[n])>0;}).length;});
-        if(d.chemky){ Object.assign(VYROBA_STOCK,d.chemky); Object.keys(VYROBA_STOCK).forEach(k=>{ if(!(k in d.chemky)) delete VYROBA_STOCK[k]; }); renderVyrobaStatMax(); renderVyrobaCalc(); }
+        if(d.chemky){ Object.assign(VYROBA_STOCK,d.chemky); Object.keys(VYROBA_STOCK).forEach(k=>{ if(!(k in d.chemky)) delete VYROBA_STOCK[k]; }); renderVyrobaStatMax(); renderVyrobaCalc(); renderNakup(); }
         const ucetList=document.getElementById('ucet-recent-list');
         if(ucetList){
           if(!d.recentUcet.length) ucetList.innerHTML=ledgerEmptyHTML('Žádné záznamy', true);
           else ucetList.innerHTML=d.recentUcet.map(function(r){
             const isIn=r[1]==='PŘÍJEM', symbol=r[3]==='USD'?'SAD ':'₱';
-            return '<div class="sklad-row"><span style="display:flex;align-items:center;gap:0.6rem"><span style="width:4px;height:4px;background:'+(isIn?'#7BD69B':'var(--oxblood-bright)')+';flex-shrink:0"></span>'+(r[4]||'—')+'</span>'+
-              '<span style="color:'+(isIn?'#7BD69B':'var(--oxblood-bright)')+'">'+symbol+r[2]+' <em style="color:var(--ivory-faint);font-style:normal;font-size:0.8em">'+r[3].replace('USD','SAD')+'</em></span></div>';
+            return '<div class="sklad-row"><span style="display:flex;align-items:center;gap:0.6rem"><span style="width:4px;height:4px;background:'+(isIn?'#7BD69B':'#E8706A')+';flex-shrink:0"></span>'+(r[4]||'—')+'</span>'+
+              '<span style="color:'+(isIn?'#7BD69B':'#E8706A')+'">'+(isIn?'+ ':'− ')+symbol+r[2]+' <em style="color:var(--ivory-faint);font-style:normal;font-size:0.8em">'+r[3].replace('USD','SAD')+'</em></span></div>';
           }).join('');
         }
         const usdEl=document.getElementById('tally-usd'); if(usdEl) usdEl.textContent='$'+d.ucet.usd.toLocaleString('cs-CZ');
@@ -1568,29 +1568,58 @@ function renderDashboard(req, data) {
     };
     let bulkSekce='zbrane',bulkTyp='VKLAD';
 
+    // Ručně přepsané počty; bez přepisu platí počet podle receptu × várky.
+    let nakupVlastni={};
     function renderNakup(){
       const box=document.getElementById('nakup-box'),vstup=document.getElementById('vyroba-batches');
       if(!box||!vstup)return;
       const varky=Math.max(1,parseInt(vstup.value)||1);
-      const vypnute=new Set([...box.querySelectorAll('input:not(:checked)')].map(c=>c.value));
-      const soucet={pesos:0,sad:0};
-      box.innerHTML='<strong>Nákup surovin na '+varky+' várek</strong>'+Object.entries(METH_RECIPE.rawPerBatch).map(([item,q])=>{
-        const ks=q*varky,c=vyrobaItemPrice(item),cena=ks*c.cena,on=!vypnute.has(item);
-        if(on)soucet[c.mena]+=cena;
-        return '<div><label><input type="checkbox" value="'+item+'"'+(on?' checked':'')+'> '+item+' × '+ks+'</label><span>'+(c.mena==='sad'?cena+' $':'₱'+cena)+'</span></div>';
-      }).join('')+'<div><span>Celkem</span><span>₱'+soucet.pesos+' + '+soucet.sad+' $</span></div><button type="button" class="btn-submit" id="nakup-btn">Koupit zaškrtnuté a uložit do skladu</button>';
-      box.querySelectorAll('input').forEach(c=>c.onchange=renderNakup);
+      const vypnute=new Set([...box.querySelectorAll('input[type=checkbox]:not(:checked)')].map(c=>c.value));
+      const slovo=varky===1?'várku':varky<5?'várky':'várek';
+      box.innerHTML='<strong>Nákup surovin na '+varky+' '+slovo+'</strong>'+Object.entries(METH_RECIPE.rawPerBatch).map(([item,q])=>{
+        const ks=item in nakupVlastni?nakupVlastni[item]:q*varky;
+        return '<div data-item="'+item+'" style="display:flex;align-items:center;justify-content:space-between;gap:0.6rem;flex-wrap:wrap">'+
+          '<label style="margin:0;flex:1"><input type="checkbox" value="'+item+'"'+(vypnute.has(item)?'':' checked')+'> '+item+
+          ' <small style="opacity:0.65">(skladem '+(VYROBA_STOCK[item]||0)+', recept '+(q*varky)+')</small></label>'+
+          '<input type="number" min="0" max="5000" step="1" value="'+ks+'" aria-label="Počet — '+item+'" style="width:5.5rem;margin:0">'+
+          '<span class="nakup-cena" style="min-width:4.5rem;text-align:right"></span></div>';
+      }).join('')+'<div><span>Celkem</span><span id="nakup-celkem"></span></div>'+
+        '<button type="button" class="quick-btn" id="nakup-reset">Vrátit počty podle receptu</button>'+
+        '<button type="button" class="btn-submit" id="nakup-btn">Koupit zaškrtnuté a uložit do skladu</button>';
+
+      const radky=[...box.querySelectorAll('[data-item]')];
+      const pocet=r=>Number(r.querySelector('input[type=number]').value);
+      const prepocti=()=>{
+        const soucet={pesos:0,sad:0};
+        radky.forEach(r=>{
+          const c=vyrobaItemPrice(r.dataset.item),cena=Math.round(pocet(r)*c.cena*100)/100;
+          r.querySelector('.nakup-cena').textContent=c.mena==='sad'?cena+' $':'₱'+cena;
+          if(r.querySelector('input[type=checkbox]').checked)soucet[c.mena]+=cena;
+        });
+        document.getElementById('nakup-celkem').textContent='₱'+soucet.pesos+' + '+soucet.sad+' $';
+      };
+      radky.forEach(r=>{
+        r.querySelector('input[type=checkbox]').onchange=prepocti;
+        // Nepřekresluje se celý box, aby pole při psaní neztratilo kurzor.
+        r.querySelector('input[type=number]').oninput=()=>{nakupVlastni[r.dataset.item]=r.querySelector('input[type=number]').value;prepocti();};
+      });
+      prepocti();
+
+      document.getElementById('nakup-reset').onclick=()=>{nakupVlastni={};renderNakup();};
       document.getElementById('nakup-btn').onclick=async e=>{
-        const items=[...box.querySelectorAll('input:checked')].map(c=>({polozka:c.value,mnozstvi:METH_RECIPE.rawPerBatch[c.value]*varky,cenaZdroj:'vyrobni'}));
-        if(!items.length)return showToast('Zaškrtni aspoň jednu surovinu',true);
+        // Položky s počtem 0 (nebo prázdným polem) se nekupují.
+        const items=radky.filter(r=>r.querySelector('input[type=checkbox]').checked&&pocet(r)!==0)
+          .map(r=>({polozka:r.dataset.item,mnozstvi:pocet(r),cenaZdroj:'vyrobni'}));
+        if(!items.length)return showToast('Není co koupit — zaškrtni surovinu a zadej počet',true);
+        if(items.some(i=>!Number.isInteger(i.mnozstvi)||i.mnozstvi<0||i.mnozstvi>5000))return showToast('Počet musí být celé číslo od 0 do 5000',true);
         e.target.disabled=true;
         const r=await post('/api/sklad/bulk',{sekce:'chemky',typ:'VKLAD',items});
         e.target.disabled=false;
-        if(r.ok){showToast(r.ucetChyba||'Suroviny koupeny a zapsány',!!r.ucetChyba);refreshSkladData();}
+        if(r.ok){showToast(r.ucetChyba||'Suroviny koupeny a zapsány',!!r.ucetChyba);nakupVlastni={};renderNakup();refreshSkladData();}
         else showToast(r.error,true);
       };
     }
-    document.getElementById('vyroba-batches')?.addEventListener('input',renderNakup);
+    document.getElementById('vyroba-batches')?.addEventListener('input',()=>{nakupVlastni={};renderNakup();});
     setTimeout(renderNakup,0);
 
     function openBulkModal(sekce){
